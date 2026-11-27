@@ -246,7 +246,6 @@ def get_gemini_key(x_gemini_key: Optional[str] = Header(default=None)) -> str:
 def get_gemini_client(x_gemini_key: Optional[str] = Header(default=None)) -> genai.Client:
     """FastAPI dependency: a per-request Gemini client built from the caller's key."""
     return genai.Client(api_key=get_gemini_key(x_gemini_key))
-scout_plan_build: Optional[ScoutPlanBuildOrchestrator] = None
 
 
 # ============================================================================
@@ -526,24 +525,14 @@ class ImageBatchGenerateRequest(BaseModel):
 @app.on_event("startup")
 async def startup_event():
     """Initialize the mega system on startup."""
-    global mega_system, research_platform, scout_plan_build
+    global mega_system
     try:
         # Boots with no key; each task builds its own keyed system (BYOK).
+        # Research (_get_platform) and Scout/Plan/Build also build their clients
+        # per request from the caller's key. Constructing them here with no key
+        # only failed, and the half-built genai.Client then crashed in aclose()
+        # ("'BaseApiClient' object has no attribute '_async_httpx_client'").
         mega_system = MegaAgenticSystem(name="API-Server")
-        try:
-            # AIResearchPlatform builds a Gemini client at construction, so with no
-            # server key it fails here. Research stays BYOK-disabled until wired up.
-            research_platform = AIResearchPlatform()
-        except Exception as e:
-            print(f"⚠️  Research platform unavailable (BYOK: per-request key wiring pending): {e}")
-            research_platform = None
-        try:
-            scout_plan_build = ScoutPlanBuildOrchestrator()
-        except Exception as e:
-            # ScoutPlanBuildOrchestrator references a model that may not be available
-            # ("gemini-3.5-flash" in build_scout_plan.py). Don't block server startup.
-            print(f"⚠️  Scout/Plan/Build orchestrator unavailable: {e}")
-            scout_plan_build = None
         # Try to load previous state
         try:
             mega_system.load_state("mega_system_state.pkl")
@@ -2882,15 +2871,17 @@ def assistant_reset(gemini_key: str = Depends(get_gemini_key)):
 
 
 @app.post("/orchestrators/scout-plan-build")
-def scout_plan_build_endpoint(request: ScoutPlanBuildRequest):
-    """Run the full Scout → Plan → Build coding workflow."""
-    if not scout_plan_build:
-        raise HTTPException(
-            status_code=503,
-            detail="Scout/Plan/Build orchestrator unavailable (see startup logs).",
-        )
+def scout_plan_build_endpoint(
+    request: ScoutPlanBuildRequest,
+    gemini_key: str = Depends(get_gemini_key),
+):
+    """Run the full Scout → Plan → Build coding workflow with the caller's key."""
     try:
-        result = scout_plan_build.execute(
+        orchestrator = ScoutPlanBuildOrchestrator(api_key=gemini_key)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Scout/Plan/Build init failed: {e}")
+    try:
+        result = orchestrator.execute(
             user_request=request.user_request,
             codebase_root=request.codebase_root,
             documentation_urls=request.documentation_urls,
