@@ -8,6 +8,8 @@ import type {
     AssetKind,
     FilmAsset,
     FilmProject,
+    FilmScene,
+    MediaCheck,
     MediaRef,
     StoryboardShot,
 } from "@/lib/film/types"
@@ -93,6 +95,54 @@ export async function generateImage(
     if (!image) throw new Error(data.text?.trim() || "No image was returned — try rewording the description.")
     // Stored at 1536px max: crisp on screen, light enough for IndexedDB.
     return downscaleImage(image, 1536)
+}
+
+// ─── Decision 1 checks ────────────────────────────────────────────────────────
+
+interface CheckReference {
+    name: string
+    image: MediaRef
+}
+
+/** References downscaled to 1024px: enough to judge identity, light to send. */
+async function checkReferences(
+    project: FilmProject,
+    characterIds: string[],
+    locationId?: string,
+): Promise<{ characters: CheckReference[]; location?: CheckReference }> {
+    const byId = new Map(project.assets.map((a) => [a.id, a]))
+    const toRef = async (a?: FilmAsset) =>
+        a?.image ? { name: a.name, image: await downscaleImage(a.image) } : undefined
+    const characters = (await Promise.all([...new Set(characterIds)].map((id) => toRef(byId.get(id)))))
+        .filter(Boolean) as CheckReference[]
+    const location = locationId ? await toRef(byId.get(locationId)) : undefined
+    return { characters, location }
+}
+
+/** Checks a storyboard frame against its shot and the shot's references. */
+export async function checkFrame(
+    image: MediaRef,
+    shot: StoryboardShot,
+    scene: FilmScene,
+    project: FilmProject,
+): Promise<MediaCheck> {
+    const refs = await checkReferences(project, shot.characterIds, scene.locationId)
+    const brief = [shot.description, shot.camera && `Camera: ${shot.camera}`].filter(Boolean).join("\n")
+    return postJson<MediaCheck>("/api/film/check", { kind: "frame", media: image, brief, ...refs })
+}
+
+/** Checks a scene's Omni clip against its storyboard and the scene's references. */
+export async function checkClip(video: MediaRef, scene: FilmScene, project: FilmProject): Promise<MediaCheck> {
+    const characterIds = [...scene.characterIds, ...scene.shots.flatMap((s) => s.characterIds)]
+    const refs = await checkReferences(project, characterIds, scene.locationId)
+    const beats = scene.shots.map((s) => `${s.start}–${s.end}s: ${s.description}`)
+    const brief = [scene.heading, scene.summary, ...beats].filter(Boolean).join("\n")
+    return postJson<MediaCheck>("/api/film/check", { kind: "clip", media: video, brief, ...refs })
+}
+
+/** Labels of the checks that failed, for status lines and badges. */
+export function failedChecks(check: MediaCheck): string[] {
+    return check.checks.filter((c) => !c.passed).map((c) => c.label)
 }
 
 /** Runs async jobs with a concurrency cap; one failure doesn't stop the rest. */

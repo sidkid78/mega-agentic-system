@@ -12,6 +12,26 @@ export interface MediaRef {
     mimeType: string
 }
 
+/** One Decision 1 question about a frame or clip. */
+export interface CheckItem {
+    id: string
+    label: string
+    /** Probability of the good outcome (0.01–0.99), whichever way the question is phrased. */
+    probability: number
+    passed: boolean
+}
+
+/** Decision 1 verdict on a generated frame or clip. */
+export interface MediaCheck {
+    passed: boolean
+    /** Mean good-outcome probability; ranks a redraw against the original. */
+    score: number
+    checks: CheckItem[]
+    /** The frame shown is an automatic redraw after the first one failed. */
+    redrawn?: boolean
+    checkedAt: number
+}
+
 export const ASSET_KINDS = ["character", "location", "prop"] as const
 export type AssetKind = (typeof ASSET_KINDS)[number]
 
@@ -40,6 +60,8 @@ export interface StoryboardShot {
     characterIds: string[]
     propIds: string[]
     image?: MediaRef
+    /** Decision 1 check of `image`. Replaced whenever the frame is redrawn. */
+    check?: MediaCheck
 }
 
 export interface FilmScene {
@@ -57,6 +79,8 @@ export interface FilmScene {
     durationSeconds: number
     shots: StoryboardShot[]
     video?: MediaRef & { interactionId: string }
+    /** Decision 1 check of `video` (the Omni original). Cleared on reshoot. */
+    videoCheck?: MediaCheck
     /** `video` with the dialogue dubbed in the characters' own voices. Cleared on reshoot. */
     dubbedVideo?: MediaRef
 }

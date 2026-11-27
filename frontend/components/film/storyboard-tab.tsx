@@ -12,14 +12,16 @@ import {
     type FilmAsset,
     type FilmProject,
     type FilmScene,
+    type MediaCheck,
     type StoryboardShot,
 } from "@/lib/film/types"
 import { assetAspectRatio, assetImagePrompt, framePrompt } from "@/lib/film/prompts"
-import { fitShots, generateImage, planStoryboard, runPool } from "@/lib/film/client"
+import { checkFrame, failedChecks, fitShots, generateImage, planStoryboard, runPool } from "@/lib/film/client"
 import type { Jobs } from "@/lib/film/use-jobs"
-import { ErrorNote, MediaFrame, inputClass, type FilmTabProps } from "@/components/film/shared"
+import { CheckBadge, ErrorNote, MediaFrame, inputClass, type FilmTabProps } from "@/components/film/shared"
 
 const frameKey = (shotId: string) => `frame:${shotId}`
+const checkKey = (shotId: string) => `check:${shotId}`
 const sceneKey = (sceneId: string) => `board:${sceneId}`
 
 type Update = FilmTabProps["update"]
@@ -35,11 +37,54 @@ function patchShot(update: Update, sceneId: string, shotId: string, patch: Parti
     }))
 }
 
+/** A check that can't run (no key, API down) must never cost the frame itself. */
+async function tryCheckFrame(
+    ...args: Parameters<typeof checkFrame>
+): Promise<MediaCheck | undefined> {
+    try {
+        return await checkFrame(...args)
+    } catch (err) {
+        console.warn("[film] frame check skipped:", err)
+        return undefined
+    }
+}
+
+/**
+ * Draws a frame and checks it with Decision 1. A frame that fails is redrawn
+ * once, and whichever of the two scores higher is kept, so a bad draw is
+ * usually replaced before anyone sees it.
+ */
 function drawFrame(shot: StoryboardShot, scene: FilmScene, project: FilmProject, update: Update, jobs: Jobs) {
-    return jobs.run(frameKey(shot.id), async () => {
+    return jobs.run(frameKey(shot.id), async (setStatus) => {
         const { prompt, images } = framePrompt(shot, scene, project)
-        const image = await generateImage(prompt, project.aspectRatio, images)
-        patchShot(update, scene.id, shot.id, { image })
+        setStatus("Drawing…")
+        let image = await generateImage(prompt, project.aspectRatio, images)
+        setStatus("Checking…")
+        let check = await tryCheckFrame(image, shot, scene, project)
+
+        if (check && !check.passed) {
+            setStatus(`Redrawing — ${failedChecks(check).join(", ")}`)
+            try {
+                const retry = await generateImage(prompt, project.aspectRatio, images)
+                setStatus("Checking redraw…")
+                const retryCheck = await tryCheckFrame(retry, shot, scene, project)
+                if (retryCheck && retryCheck.score > check.score) {
+                    image = retry
+                    check = { ...retryCheck, redrawn: true }
+                }
+            } catch (err) {
+                console.warn("[film] redraw failed, keeping the first frame:", err)
+            }
+        }
+        patchShot(update, scene.id, shot.id, { image, check })
+    })
+}
+
+function recheckFrame(shot: StoryboardShot, scene: FilmScene, project: FilmProject, update: Update, jobs: Jobs) {
+    return jobs.run(checkKey(shot.id), async () => {
+        if (!shot.image) return
+        const check = await checkFrame(shot.image, shot, scene, project)
+        patchShot(update, scene.id, shot.id, { check })
     })
 }
 
@@ -303,9 +348,17 @@ function ShotCard({
                 image={shot.image}
                 alt={`Shot ${index + 1}`}
                 isBusy={jobs.isBusy(key)}
+                status={jobs.busy[key]}
                 aspectClass={project.aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-video"}
                 emptyLabel="Frame not drawn"
             />
+            {shot.image && !jobs.isBusy(key) && (
+                <CheckBadge
+                    check={shot.check}
+                    isChecking={jobs.isBusy(checkKey(shot.id))}
+                    onCheck={() => recheckFrame(shot, scene, project, update, jobs)}
+                />
+            )}
             <div className="flex items-center gap-1 text-xs">
                 <span className="font-semibold">#{index + 1}</span>
                 <input type="number" min={0} max={scene.durationSeconds} value={shot.start} className={numberClass}
@@ -352,6 +405,7 @@ function ShotCard({
                 </div>
             )}
             <ErrorNote message={jobs.errors[key]} onDismiss={() => jobs.clearError(key)} />
+            <ErrorNote message={jobs.errors[checkKey(shot.id)]} onDismiss={() => jobs.clearError(checkKey(shot.id))} />
         </div>
     )
 }

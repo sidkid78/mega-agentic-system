@@ -8,13 +8,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { OMNI_RESOLUTIONS } from "@/lib/omni-video-options"
 import type { FilmProject, FilmScene, MediaRef } from "@/lib/film/types"
 import { sceneVideoPrompt } from "@/lib/film/prompts"
-import { dubVideo, mediaUrl, shootVideo } from "@/lib/film/client"
+import { checkClip, dubVideo, mediaUrl, shootVideo } from "@/lib/film/client"
 import { sceneDubLines } from "@/lib/film/voices"
 import type { Jobs } from "@/lib/film/use-jobs"
-import { ErrorNote, type FilmTabProps } from "@/components/film/shared"
+import { CheckBadge, ErrorNote, type FilmTabProps } from "@/components/film/shared"
 
 const shootKey = (sceneId: string) => `shoot:${sceneId}`
 const dubKey = (sceneId: string) => `dub:${sceneId}`
+const clipCheckKey = (sceneId: string) => `clipcheck:${sceneId}`
 
 /** How loud Omni's own soundtrack stays under the dubbed lines. */
 const ORIGINAL_LEVELS = [
@@ -42,11 +43,36 @@ function shootScene(
             },
             setStatus,
         )
-        // A reshoot invalidates the old dub.
+        // A reshoot invalidates the old dub and the old check.
         update((p) => ({
             ...p,
-            scenes: p.scenes.map((s) => (s.id === scene.id ? { ...s, video, dubbedVideo: undefined } : s)),
+            scenes: p.scenes.map((s) =>
+                s.id === scene.id ? { ...s, video, dubbedVideo: undefined, videoCheck: undefined } : s,
+            ),
         }))
+        // Report only: a reshoot takes minutes and costs far more than a redraw,
+        // so whether to reshoot stays the director's call.
+        setStatus("Checking the clip…")
+        try {
+            const videoCheck = await checkClip(video, scene, project)
+            setVideoCheck(update, scene.id, videoCheck)
+        } catch (err) {
+            console.warn("[film] clip check skipped:", err)
+        }
+    })
+}
+
+function setVideoCheck(update: FilmTabProps["update"], sceneId: string, videoCheck: FilmScene["videoCheck"]) {
+    update((p) => ({
+        ...p,
+        scenes: p.scenes.map((s) => (s.id === sceneId ? { ...s, videoCheck } : s)),
+    }))
+}
+
+function recheckClip(scene: FilmScene, project: FilmProject, update: FilmTabProps["update"], jobs: Jobs) {
+    return jobs.run(clipCheckKey(scene.id), async () => {
+        if (!scene.video) return
+        setVideoCheck(update, scene.id, await checkClip(scene.video, scene, project))
     })
 }
 
@@ -233,10 +259,21 @@ function SceneShoot({
                         </div>
                     )}
                     {scene.video ? (
-                        <ScenePlayer
-                            video={scene.dubbedVideo && showDub ? scene.dubbedVideo : scene.video}
-                            filename={`scene-${index + 1}${scene.dubbedVideo && showDub ? "-dubbed" : ""}.mp4`}
-                        />
+                        <>
+                            <ScenePlayer
+                                video={scene.dubbedVideo && showDub ? scene.dubbedVideo : scene.video}
+                                filename={`scene-${index + 1}${scene.dubbedVideo && showDub ? "-dubbed" : ""}.mp4`}
+                            />
+                            {!isBusy && (
+                                <CheckBadge
+                                    check={scene.videoCheck}
+                                    isChecking={jobs.isBusy(clipCheckKey(scene.id))}
+                                    onCheck={() => recheckClip(scene, project, update, jobs)}
+                                />
+                            )}
+                            <ErrorNote message={jobs.errors[clipCheckKey(scene.id)]}
+                                onDismiss={() => jobs.clearError(clipCheckKey(scene.id))} />
+                        </>
                     ) : (
                         <div className="flex aspect-video items-center justify-center rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 text-sm text-zinc-500">
                             {isBusy ? "Rendering — Omni usually takes 30s–3 min" : "The clip will appear here"}
