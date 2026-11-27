@@ -255,3 +255,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Generated audio, test runs and log dumps
+ffe/
+quick_test_workspace/
+agent_logs*.md
+build_log.md
+datalog.*

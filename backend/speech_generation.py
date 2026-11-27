@@ -410,7 +410,19 @@ def _interactions_with_retry(client: genai.Client, retries: int = 3, **kwargs):
     delay = 1.0
     for attempt in range(retries):
         try:
-            return client.interactions.create(**kwargs)
+            interaction = client.interactions.create(**kwargs)
+            if not kwargs.get("stream"):
+                try:
+                    from main import usage_tracker
+
+                    usage_tracker.record(
+                        str(kwargs.get("model") or "tts"),
+                        interaction,
+                        label="speech",
+                    )
+                except Exception:
+                    pass
+            return interaction
         except ServerError:
             if attempt == retries - 1:
                 raise

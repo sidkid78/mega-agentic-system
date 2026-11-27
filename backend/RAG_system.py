@@ -10,6 +10,8 @@ RAG Knowledge Base — powered by gemini-embedding-2
 
 from __future__ import annotations
 
+import base64
+import io
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,7 +22,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from google import genai
 from google.genai import types
 
-from main import DEFAULT_MODEL, create_client, gemini_generate
+from main import DEFAULT_MODEL, create_client, extract_interaction_text, gemini_interact
 
 # ── Model choices ────────────────────────────────────────────────────────────
 EMBEDDING_MODEL_V2  = "gemini-embedding-2"   # multimodal, 8 192 tokens, April 2026
@@ -151,34 +153,46 @@ class RAGSystem:
 
     def add_pdf(self, pdf_bytes: bytes, title: str = "", source: str = "") -> int:
         """
-        Upload a PDF via the Files API, let Gemini extract its text content,
-        then chunk + embed the extracted text.
+        Extract text from a PDF via the Interactions API (inline document part
+        or Files API URI for large payloads), then chunk + embed the text.
         """
-        import io
-
-        # Upload to Files API
-        uploaded = self.client.files.upload(
-            file=io.BytesIO(pdf_bytes),
-            config={"mime_type": "application/pdf"},
+        prompt_text = (
+            "Extract all text content from this document. "
+            "Preserve headings and paragraph structure. "
+            "Return plain text only, no commentary."
         )
-
-        # Extract text using Gemini vision
-        response = gemini_generate(self.client, label="rag",
-            model=DEFAULT_MODEL,
-            contents=[
-                uploaded,
-                "Extract all text content from this document. "
-                "Preserve headings and paragraph structure. "
-                "Return plain text only, no commentary.",
-            ],
-        )
-        extracted_text = response.text or ""
-
-        # Clean up uploaded file
+        uploaded = None
         try:
-            self.client.files.delete(name=uploaded.name)
-        except Exception:
-            pass
+            if len(pdf_bytes) <= 15_000_000:
+                doc_part = {
+                    "type": "document",
+                    "data": base64.b64encode(pdf_bytes).decode("ascii"),
+                    "mime_type": "application/pdf",
+                }
+            else:
+                uploaded = self.client.files.upload(
+                    file=io.BytesIO(pdf_bytes),
+                    config={"mime_type": "application/pdf"},
+                )
+                doc_part = {
+                    "type": "document",
+                    "uri": uploaded.uri,
+                    "mime_type": "application/pdf",
+                }
+
+            interaction = gemini_interact(
+                self.client,
+                label="rag",
+                model=DEFAULT_MODEL,
+                input=[doc_part, {"type": "text", "text": prompt_text}],
+            )
+            extracted_text = extract_interaction_text(interaction)
+        finally:
+            if uploaded is not None:
+                try:
+                    self.client.files.delete(name=uploaded.name)
+                except Exception:
+                    pass
 
         if not extracted_text.strip():
             return 0
@@ -227,17 +241,19 @@ class RAGSystem:
 
     def answer_question(self, question: str, top_k: int = 5) -> dict:
         """
-        Full RAG pipeline: retrieve → generate grounded answer.
+        Full RAG pipeline: retrieve → generate grounded answer via Interactions API.
         Returns { answer, sources } where sources has title/snippet/score.
         """
         chunks = self.query(question, top_k=top_k)
 
         if not chunks:
-            response = gemini_generate(self.client, label="rag",
+            interaction = gemini_interact(
+                self.client,
+                label="rag",
                 model=DEFAULT_MODEL,
-                contents=question,
+                input=question,
             )
-            return {"answer": response.text, "sources": []}
+            return {"answer": extract_interaction_text(interaction), "sources": []}
 
         # Build context block
         context_parts = []
@@ -254,9 +270,11 @@ class RAGSystem:
             f"Question: {question}\n\nAnswer:"
         )
 
-        response = gemini_generate(self.client, label="rag",
+        interaction = gemini_interact(
+            self.client,
+            label="rag",
             model=DEFAULT_MODEL,
-            contents=prompt,
+            input=prompt,
         )
 
         sources = [
@@ -270,7 +288,7 @@ class RAGSystem:
             for i, c in enumerate(chunks)
         ]
 
-        return {"answer": response.text, "sources": sources}
+        return {"answer": extract_interaction_text(interaction), "sources": sources}
 
     def stats(self) -> dict:
         titles = {d.title for d in self.documents if d.title}

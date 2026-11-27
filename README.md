@@ -24,9 +24,10 @@ request. Share the app with friends and everyone runs on their own quota.
   from your goal, each team lead plans and dispatches domain-locked workers in parallel,
   and the files they write come back with the result.
 - **Code / Documents / Images** — generate, review, refactor, translate, summarize;
-  audio transcription with speaker diarization; Imagen + Gemini image editing and
-  "nano-banana" multi-image generation.
-- **Video** — Veo 3.1 text/image-to-video, interpolation, extension, and Omni editing.
+  audio transcription with speaker diarization; Nano Banana image generation,
+  editing, reference images, Search/image grounding, and multi-turn refinement.
+- **Video** — Omni (`gemini-omni-1.1-flash`) text/image-to-video, interpolation,
+  extension, and video editing.
 - **Speech** — Gemini TTS (single + multi-speaker) and **Gemini Live**: real-time,
   interruptible voice conversations from your mic.
 - **Music** — Lyria 3 Clip (30s) and Pro (full song), **Lyria 3.5** (full-length songs
@@ -45,9 +46,11 @@ request. Share the app with friends and everyone runs on their own quota.
 - `frontend/` — **Next.js 16** (App Router) + React 19 + Tailwind v4 UI. `lib/api.ts` is
   the single API client and attaches the key to every request.
 
-Two Gemini API surfaces are in use. Most features call `generate_content`; the pieces
-that need tool-streaming or audio interactions — the streaming assistant, Maps
-grounding and Lyria 3.5 — use the **Interactions API** instead.
+Core generation, structured outputs, Search/Maps grounding, Nano Banana images,
+3.8 TTS, audio transcription, Lyria 3.5, Omni video, and all agent orchestrators
+and assistants run on the Gemini **Interactions API** (`client.interactions.create`).
+Embeddings (`embed_content`), Lyria 3 Clip/Pro (`generate_content`), and real-time
+Gemini Live / Lyria RealTime (WebSockets) use their dedicated APIs.
 
 Long-running work never blocks the server: request handlers that call the model are
 synchronous so FastAPI runs them in its threadpool, and the orchestrator's task
@@ -108,9 +111,13 @@ Defined in `backend/main.py`; swap them there.
 
 | Role | Model |
 |------|-------|
-| Default | `gemini-3.5-flash` |
+| Default | `gemini-3.8-flash` |
 | Complex / planning | `gemini-3.1-pro-preview` |
-| Lite | `gemini-3.1-flash-lite` |
+| Lite | `gemini-3.5-flash-lite` |
+| Image | `gemini-nano-banana-2.1`, `gemini-3-pro-image`, `gemini-3.1-flash-lite-image` |
+| Speech (TTS) | `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts` |
+| Video | `gemini-omni-1.1-flash` |
+| Embeddings | `gemini-embedding-2`, `gemini-embedding-001` |
 | Music | `lyria-3.5`, `lyria-3-clip-preview`, `lyria-3-pro-preview`, `lyria-realtime-exp` |
 
 ## Docs

@@ -125,7 +125,8 @@ from image_generation import (
     generate_image,
     edit_image_with_gemini,
     generate_with_reference_image,
-    batch_generate_images
+    batch_generate_images,
+    run_nano_banana,
 )
 from document_generation import (
     generate_document_content,
@@ -348,7 +349,18 @@ class SystemMetrics(BaseModel):
 
 
 # Additional request/response models for new modules
-class ImageGenerateRequest(BaseModel):
+class _NanoBananaOptions(BaseModel):
+    """Shared Nano Banana Interactions options."""
+    thinking_level: Optional[str] = None  # "minimal" | "low" | "medium" | "high"
+    use_search_grounding: bool = False
+    use_image_search: bool = False
+    previous_interaction_id: Optional[str] = None
+    video_url: Optional[str] = None
+    reference_images: Optional[List[Dict[str, str]]] = None
+    include_text: bool = False
+
+
+class ImageGenerateRequest(_NanoBananaOptions):
     """Image generation request."""
     prompt: str
     aspect_ratio: str = "1:1"
@@ -356,6 +368,14 @@ class ImageGenerateRequest(BaseModel):
     number_of_images: int = 1
     negative_prompt: Optional[str] = None
     image_size: Optional[str] = None  # "1K" | "2K" | "4K"
+
+
+class NanoBananaRequest(_NanoBananaOptions):
+    """Direct Nano Banana Interactions image generation request."""
+    prompt: str
+    aspect_ratio: Optional[str] = None
+    model: str = DEFAULT_IMAGE_MODEL
+    image_size: Optional[str] = None
 
 
 class DocumentGenerateRequest(BaseModel):
@@ -985,13 +1005,69 @@ def get_complexities():
 # IMAGE GENERATION ENDPOINTS
 # ============================================================================
 
+def _encode_pil_images(images: List[Any]) -> List[Dict[str, Any]]:
+    """Encode PIL Images into base64 JPEG API payloads."""
+    import base64
+    from io import BytesIO
+
+    image_data: List[Dict[str, Any]] = []
+    for i, img in enumerate(images):
+        buffered = BytesIO()
+        img.save(buffered, format="JPEG")
+        img_base64 = base64.b64encode(buffered.getvalue()).decode()
+        image_data.append({
+            "index": i,
+            "data": f"data:image/jpeg;base64,{img_base64}",
+            "format": "jpeg",
+        })
+    return image_data
+
+
 @app.post("/images/generate")
 def generate_image_endpoint(request: ImageGenerateRequest, ai_client: genai.Client = Depends(get_gemini_client)):
     """Generate images using the Nano Banana models."""
     if not ai_client:
         raise HTTPException(status_code=503, detail="AI client not initialized")
-    
+
     try:
+        has_nano_opts = any([
+            request.thinking_level is not None,
+            request.use_search_grounding,
+            request.use_image_search,
+            request.previous_interaction_id is not None,
+            request.video_url is not None,
+            bool(request.reference_images),
+            request.include_text,
+        ])
+        if has_nano_opts:
+            prompt = request.prompt
+            if request.negative_prompt:
+                prompt = f"{prompt}\nAvoid: {request.negative_prompt}"
+            nb_res = run_nano_banana(
+                client=ai_client,
+                prompt=prompt,
+                model=request.model,
+                aspect_ratio=request.aspect_ratio,
+                image_size=request.image_size,
+                thinking_level=request.thinking_level,
+                use_search_grounding=request.use_search_grounding,
+                use_image_search=request.use_image_search,
+                previous_interaction_id=request.previous_interaction_id,
+                video_url=request.video_url,
+                reference_images=request.reference_images or (),
+                include_text=request.include_text,
+            )
+            image_data = _encode_pil_images(nb_res["images"])
+            return {
+                "success": True,
+                "images": image_data,
+                "count": len(image_data),
+                "text": nb_res["text"],
+                "thought_signatures": nb_res["thought_signatures"],
+                "interaction_id": nb_res["interaction_id"],
+                "grounding_sources": nb_res["grounding_sources"],
+            }
+
         images = generate_image(
             client=ai_client,
             prompt=request.prompt,
@@ -1001,26 +1077,46 @@ def generate_image_endpoint(request: ImageGenerateRequest, ai_client: genai.Clie
             negative_prompt=request.negative_prompt,
             image_size=request.image_size,
         )
-        
-        # Convert images to base64 for API response
-        import base64
-        from io import BytesIO
-        
-        image_data = []
-        for i, img in enumerate(images):
-            buffered = BytesIO()
-            img.save(buffered, format="JPEG")
-            img_base64 = base64.b64encode(buffered.getvalue()).decode()
-            image_data.append({
-                "index": i,
-                "data": f"data:image/jpeg;base64,{img_base64}",
-                "format": "jpeg"
-            })
-        
+        image_data = _encode_pil_images(images)
         return {
             "success": True,
             "images": image_data,
-            "count": len(images)
+            "count": len(images),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/images/nano-banana")
+def nano_banana_endpoint(request: NanoBananaRequest, ai_client: genai.Client = Depends(get_gemini_client)):
+    """Full Nano Banana Interactions API endpoint with grounding, thinking, and multi-turn support."""
+    if not ai_client:
+        raise HTTPException(status_code=503, detail="AI client not initialized")
+
+    try:
+        nb_res = run_nano_banana(
+            client=ai_client,
+            prompt=request.prompt,
+            model=request.model,
+            aspect_ratio=request.aspect_ratio,
+            image_size=request.image_size,
+            thinking_level=request.thinking_level,
+            use_search_grounding=request.use_search_grounding,
+            use_image_search=request.use_image_search,
+            previous_interaction_id=request.previous_interaction_id,
+            video_url=request.video_url,
+            reference_images=request.reference_images or (),
+            include_text=request.include_text,
+        )
+        image_data = _encode_pil_images(nb_res["images"])
+        return {
+            "success": True,
+            "images": image_data,
+            "count": len(image_data),
+            "text": nb_res["text"],
+            "thought_signatures": nb_res["thought_signatures"],
+            "interaction_id": nb_res["interaction_id"],
+            "grounding_sources": nb_res["grounding_sources"],
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -2736,9 +2832,12 @@ def assistant_chat(request: AssistantChatRequest, gemini_key: str = Depends(get_
 
 @app.get("/orchestrators/assistant/history")
 def assistant_history(gemini_key: str = Depends(get_gemini_key)):
-    """Return the conversation history of the persistent assistant."""
-    assistant = _require_assistant(gemini_key)
+    """Return the conversation history of the active assistant session."""
     try:
+        stream_history = _require_stream_assistant(gemini_key).get_history()
+        if stream_history:
+            return {"history": stream_history}
+        assistant = _require_assistant(gemini_key)
         return {"history": assistant.get_history()}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -2751,6 +2850,7 @@ def assistant_reset(gemini_key: str = Depends(get_gemini_key)):
         from research_assistant import ResearchAssistant
         platform = _get_platform(gemini_key)
         platform.assistant = ResearchAssistant(platform.client)
+        _require_stream_assistant(gemini_key).reset()
         return {"success": True}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

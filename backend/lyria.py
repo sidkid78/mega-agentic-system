@@ -137,6 +137,12 @@ def generate_music_35(
             model=LYRIA_35_MODEL,
             input=_build_input(prompt, images),
         )
+        try:
+            from main import usage_tracker
+
+            usage_tracker.record(LYRIA_35_MODEL, interaction, label="music")
+        except Exception:
+            pass
     except Exception as exc:
         message = str(exc)
         # Observed: the same benign prompt succeeded once and was blocked the

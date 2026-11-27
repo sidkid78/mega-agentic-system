@@ -1,0 +1,411 @@
+{
+  "project_overview": "This project entails the development of an 'Integrated Contextual Grant Discovery System'. It is a modular, stateful software system designed to guide users through the process of discovering, analyzing, and strategizing for federal assistance programs. The core feature is its ability to maintain a persistent user context across multiple workflows, enabling personalized recommendations, caching of analyses, and a seamless user journey from initial discovery to final application planning.",
+  "architecture": {
+    "components": [
+      {
+        "name": "config.py",
+        "description": "Stores all static configuration data, including scoring weights, sector-to-keyword mappings, data extraction regex patterns, and application complexity scoring rules."
+      },
+      {
+        "name": "data_models.py",
+        "description": "Defines the core `GrantDiscoveryContext` dataclass, which acts as the session state container for a user's journey."
+      },
+      {
+        "name": "context_manager.py",
+        "description": "Manages the lifecycle of `GrantDiscoveryContext` objects. It handles the creation, retrieval, and updating of contexts via a global in-memory dictionary acting as a session store."
+      },
+      {
+        "name": "grant_discovery_module.py",
+        "description": "The central engine containing the `GrantDiscoveryModule` class. This class encapsulates the federal assistance dataset and all business logic for analysis, scoring, and executing the five core workflows."
+      },
+      {
+        "name": "interface.py",
+        "description": "Provides the public-facing functions (e.g., `grant_discovery_prompt`) that serve as the entry points for client applications. These functions interact with the `GrantDiscoveryModule` and format the output into user-friendly Markdown."
+      },
+      {
+        "name": "workflow_handler.py",
+        "description": "Contains the main routing function, `handle_grant_discovery_workflow`, which directs incoming requests to the appropriate interface function based on the specified workflow, managing session context and parameters."
+      }
+    ],
+    "dependencies": {
+      "workflow_handler.py": [
+        "interface.py",
+        "context_manager.py"
+      ],
+      "interface.py": [
+        "grant_discovery_module.py",
+        "context_manager.py"
+      ],
+      "grant_discovery_module.py": [
+        "data_models.py",
+        "config.py",
+        "pandas"
+      ],
+      "context_manager.py": [
+        "data_models.py"
+      ],
+      "data_models.py": [
+        "dataclasses",
+        "typing"
+      ]
+    }
+  },
+  "implementation_plan": [
+    {
+      "task_id": "SETUP-01",
+      "expert_role": "Backend Engineer",
+      "description": "Initialize the project structure, create empty Python files for all components, and set up the virtual environment with required dependencies (pandas, python-dateutil).",
+      "files_to_create": [
+        "config.py",
+        "data_models.py",
+        "context_manager.py",
+        "grant_discovery_module.py",
+        "interface.py",
+        "workflow_handler.py",
+        "requirements.txt"
+      ],
+      "dependencies": [],
+      "technical_specs": {
+        "project_structure": "A single directory containing all specified Python modules.",
+        "requirements.txt": "Should list 'pandas' and 'python-dateutil'."
+      }
+    },
+    {
+      "task_id": "CONFIG-01",
+      "expert_role": "Data Scientist",
+      "description": "Define and populate all static configuration data in `config.py`. This includes relevance scoring weights, sector-to-keyword mappings, regex patterns for data extraction, and application complexity scores.",
+      "files_to_create": [
+        "config.py"
+      ],
+      "dependencies": [
+        "SETUP-01"
+      ],
+      "technical_specs": {
+        "RELEVANCE_WEIGHTS": {
+          "eligibility_match": 0.4,
+          "funding_fit": 0.25,
+          "objective_alignment": 0.2,
+          "geographic_relevance": 0.1,
+          "program_activity": 0.05
+        },
+        "SECTOR_MAPPINGS": {
+          "environment": [
+            "conservation",
+            "climate",
+            "energy",
+            "pollution"
+          ],
+          "healthcare": [
+            "health",
+            "medical",
+            "hospital"
+          ]
+        },
+        "REGEX_PATTERNS": {
+          "deadline": "...",
+          "eligibility": "..."
+        },
+        "COMPLEXITY_SCORES": {
+          "simple": 1,
+          "moderate": 2,
+          "complex": 3,
+          "very_complex": 4
+        }
+      }
+    },
+    {
+      "task_id": "MODEL-01",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the `GrantDiscoveryContext` dataclass in `data_models.py` to serve as the state container for user sessions.",
+      "files_to_create": [
+        "data_models.py"
+      ],
+      "dependencies": [
+        "SETUP-01"
+      ],
+      "technical_specs": {
+        "class_name": "GrantDiscoveryContext",
+        "type": "dataclass",
+        "attributes": [
+          {
+            "name": "session_id",
+            "type": "str"
+          },
+          {
+            "name": "applicant_profile",
+            "type": "Dict"
+          },
+          {
+            "name": "discovery_results",
+            "type": "List[Dict]"
+          },
+          {
+            "name": "analyzed_programs",
+            "type": "Dict[str, Dict]"
+          },
+          {
+            "name": "workflow_history",
+            "type": "List[Dict]"
+          },
+          {
+            "name": "last_updated",
+            "type": "str"
+          }
+        ]
+      }
+    },
+    {
+      "task_id": "CTX-01",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the context management system in `context_manager.py` to handle the lifecycle of user sessions.",
+      "files_to_create": [
+        "context_manager.py"
+      ],
+      "dependencies": [
+        "MODEL-01"
+      ],
+      "technical_specs": {
+        "global_variable": "_active_contexts: Dict[str, GrantDiscoveryContext] = {}",
+        "functions": [
+          {
+            "name": "create_new_context",
+            "params": [
+              "applicant_profile: Dict"
+            ],
+            "returns": "GrantDiscoveryContext",
+            "logic": "Generates a UUID for session_id, creates a new context instance, stores it in _active_contexts, and returns it."
+          },
+          {
+            "name": "get_context",
+            "params": [
+              "session_id: str"
+            ],
+            "returns": "Optional[GrantDiscoveryContext]",
+            "logic": "Retrieves a context from _active_contexts by session_id."
+          },
+          {
+            "name": "update_context",
+            "params": [
+              "context: GrantDiscoveryContext"
+            ],
+            "logic": "Updates the context in _active_contexts and sets the last_updated timestamp."
+          }
+        ]
+      }
+    },
+    {
+      "task_id": "MOD-01",
+      "expert_role": "Backend Engineer",
+      "description": "Set up the `GrantDiscoveryModule` class structure and implement its internal helper methods for scoring, analysis, and data extraction.",
+      "files_to_create": [
+        "grant_discovery_module.py"
+      ],
+      "dependencies": [
+        "CONFIG-01"
+      ],
+      "technical_specs": {
+        "class_name": "GrantDiscoveryModule",
+        "__init__": "Loads federal assistance dataset (e.g., from a CSV) into a pandas DataFrame and imports configurations from `config.py`.",
+        "internal_methods": [
+          {
+            "name": "_calculate_relevance_score",
+            "params": [
+              "program: Dict",
+              "profile: Dict"
+            ],
+            "logic": "Calculates score based on weights from config."
+          },
+          {
+            "name": "_assess_strategic_fit",
+            "params": [
+              "program_number: str",
+              "context: GrantDiscoveryContext"
+            ],
+            "logic": "Checks if the program is in `context.discovery_results` and returns its original rank and score."
+          },
+          {
+            "name": "_extract_with_patterns",
+            "params": [
+              "text: str"
+            ],
+            "logic": "Uses regex patterns from config to extract structured data like deadlines."
+          },
+          {
+            "name": "_assess_complexity",
+            "params": [
+              "program_description: str"
+            ],
+            "logic": "Uses indicators to assign a complexity score based on config."
+          }
+        ]
+      }
+    },
+    {
+      "task_id": "WF-01",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the 'Grant Discovery' workflow logic within the `GrantDiscoveryModule` class.",
+      "files_to_create": [
+        "grant_discovery_module.py"
+      ],
+      "dependencies": [
+        "MOD-01"
+      ],
+      "technical_specs": {
+        "method_name": "run_grant_discovery",
+        "class": "GrantDiscoveryModule",
+        "params": [
+          "applicant_profile: Dict"
+        ],
+        "returns": "List[Dict]",
+        "logic": "Iterates through the program dataset, calls `_calculate_relevance_score` for each, sorts the results, and returns the top matches."
+      }
+    },
+    {
+      "task_id": "WF-02",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the 'Program Deep-Dive' workflow, including the context-aware caching mechanism.",
+      "files_to_create": [
+        "grant_discovery_module.py"
+      ],
+      "dependencies": [
+        "MOD-01"
+      ],
+      "technical_specs": {
+        "method_name": "run_program_deep_dive",
+        "class": "GrantDiscoveryModule",
+        "params": [
+          "program_number: str",
+          "context: Optional[GrantDiscoveryContext]"
+        ],
+        "returns": "Dict",
+        "logic": "1. If context is provided, check `context.analyzed_programs` for a cached result. Return if found. 2. If not cached, perform a detailed analysis (eligibility, funding, complexity using helper methods). 3. If context exists, use it to enhance analysis (e.g., `_assess_strategic_fit`). 4. Return the full analysis dictionary."
+      }
+    },
+    {
+      "task_id": "WF-03",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the 'Application Strategy' workflow to create a coordinated plan for multiple programs.",
+      "files_to_create": [
+        "grant_discovery_module.py"
+      ],
+      "dependencies": [
+        "WF-02"
+      ],
+      "technical_specs": {
+        "method_name": "run_application_strategy",
+        "class": "GrantDiscoveryModule",
+        "params": [
+          "program_numbers: List[str]",
+          "context: GrantDiscoveryContext"
+        ],
+        "returns": "Dict",
+        "logic": "1. For each program_number, get its deep-dive analysis (from cache or by calling `run_program_deep_dive`). 2. Synthesize the analyses to create an integrated timeline, identify reusable components, and outline a risk mitigation plan."
+      }
+    },
+    {
+      "task_id": "WF-04",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the 'Similar Programs' workflow, using the user's context to enrich the results.",
+      "files_to_create": [
+        "grant_discovery_module.py"
+      ],
+      "dependencies": [
+        "MOD-01"
+      ],
+      "technical_specs": {
+        "method_name": "run_similar_programs",
+        "class": "GrantDiscoveryModule",
+        "params": [
+          "base_program_number: str",
+          "context: GrantDiscoveryContext"
+        ],
+        "returns": "List[Dict]",
+        "logic": "1. Find the base program in the dataset. 2. Identify similar programs (e.g., same agency). 3. For each similar program, cross-reference with `context.discovery_results` to determine if it's a 'high_synergy' or 'expansion_opportunity'."
+      }
+    },
+    {
+      "task_id": "WF-05",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the 'Export Program Profiles' workflow to consolidate all generated intelligence.",
+      "files_to_create": [
+        "grant_discovery_module.py"
+      ],
+      "dependencies": [
+        "WF-03",
+        "WF-04"
+      ],
+      "technical_specs": {
+        "method_name": "run_export_profiles",
+        "class": "GrantDiscoveryModule",
+        "params": [
+          "program_numbers: List[str]",
+          "context: GrantDiscoveryContext"
+        ],
+        "returns": "Dict",
+        "logic": "1. Verify that all required analyses for the given programs exist in the context. 2. Aggregate deep-dive analyses, strategic plans, and other data from the context into a single, comprehensive dictionary representing the final export package."
+      }
+    },
+    {
+      "task_id": "IF-01",
+      "expert_role": "Backend Engineer",
+      "description": "Create the user-facing interface functions that wrap the GrantDiscoveryModule methods, handle context management, and format output as Markdown.",
+      "files_to_create": [
+        "interface.py"
+      ],
+      "dependencies": [
+        "CTX-01",
+        "WF-01",
+        "WF-02",
+        "WF-03",
+        "WF-04",
+        "WF-05"
+      ],
+      "technical_specs": {
+        "initialization": "Instantiate a single, shared `GrantDiscoveryModule` object.",
+        "functions": [
+          {
+            "name": "grant_discovery_prompt",
+            "logic": "Calls `create_new_context`, runs `module.run_grant_discovery`, updates context, and formats results."
+          },
+          {
+            "name": "program_deep_dive_prompt",
+            "logic": "Calls `get_context`, runs `module.run_program_deep_dive`, updates context with new analysis, and formats results."
+          },
+          {
+            "name": "application_strategy_prompt",
+            "logic": "Calls `get_context`, runs `module.run_application_strategy`, updates context, and formats results."
+          },
+          {
+            "name": "similar_programs_prompt",
+            "logic": "Calls `get_context`, runs `module.run_similar_programs`, and formats results."
+          },
+          {
+            "name": "export_program_profiles_prompt",
+            "logic": "Calls `get_context`, runs `module.run_export_profiles`, and formats results."
+          }
+        ],
+        "output_format": "All functions must return a string formatted in Markdown."
+      }
+    },
+    {
+      "task_id": "INT-01",
+      "expert_role": "Backend Engineer",
+      "description": "Implement the main `handle_grant_discovery_workflow` router function to direct requests to the correct interface function.",
+      "files_to_create": [
+        "workflow_handler.py"
+      ],
+      "dependencies": [
+        "IF-01"
+      ],
+      "technical_specs": {
+        "function_name": "handle_grant_discovery_workflow",
+        "params": [
+          "workflow: str",
+          "**kwargs"
+        ],
+        "returns": "str",
+        "logic": "Uses a dictionary or if/elif/else structure to map the `workflow` string (e.g., 'grant_discovery') to the corresponding function from `interface.py`, passing `**kwargs` as arguments."
+      }
+    }
+  ]
+}

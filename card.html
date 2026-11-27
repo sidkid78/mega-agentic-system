@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page {
+    size: 3.5in 2in;
+    margin: 0;
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    background-color: #0f172a;
+    color: #ffffff;
+    width: 3.5in;
+    height: 2in;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+  .card-container {
+    width: 100%;
+    height: 100%;
+    padding: 0.16in 0.2in;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    box-sizing: border-box;
+  }
+  .accent-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 4px;
+    background-color: #0284c7;
+  }
+  .header-section {
+    margin-top: 4px;
+  }
+  .name {
+    font-size: 13pt;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: #ffffff;
+    margin: 0 0 2px 0;
+  }
+  .title {
+    font-size: 8pt;
+    font-weight: 600;
+    color: #38bdf8;
+    letter-spacing: 0.3px;
+    margin: 0;
+    text-transform: uppercase;
+  }
+  .company-brand {
+    font-size: 7.5pt;
+    font-weight: 700;
+    color: #94a3b8;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-top: 1px;
+  }
+  .contact-section {
+    font-size: 7.2pt;
+    color: #cbd5e1;
+    line-height: 1.35;
+    border-top: 1px solid #1e293b;
+    padding-top: 8px;
+    margin-bottom: 2px;
+  }
+  .contact-row {
+    margin-bottom: 2px;
+    display: flex;
+    align-items: center;
+  }
+  .contact-row span {
+    color: #38bdf8;
+    font-weight: 600;
+    margin-right: 6px;
+    display: inline-block;
+    width: 12px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <div class="card-container">
+    <div class="accent-bar"></div>
+    
+    <div class="header-section">
+      <div class="name">Clifton Franco</div>
+      <div class="title">Sales Leadership &amp; Revenue Operations</div>
+      <div class="company-brand">EdgeCraft RevOps</div>
+    </div>
+
+    <div class="contact-section">
+      <div class="contact-row"><span>📍</span> 6003 Chimney Hill Dr, Nolanville, TX 76559</div>
+      <div class="contact-row"><span>📞</span> (254) 535-6800</div>
+      <div class="contact-row"><span>✉️</span> clifffranco@hotmail.com</div>
+    </div>
+  </div>
+</body>
+</html>

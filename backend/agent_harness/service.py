@@ -86,22 +86,31 @@ async def plan_teams(
 
     _emit(kind="agent_start", phase="Planning teams", prompt=goal)
 
-    from google.genai import types
     response = await asyncio.to_thread(
-        active.models.generate_content,
+        active.interactions.create,
         model=ORCHESTRATOR_MODEL,
-        contents=PLANNING_PROMPT.format(goal=goal),
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            # Without this the Pro model plans at its own default, which put
-            # team planning alone at tens of seconds.
-            thinking_config=types.ThinkingConfig(thinking_level=PLANNER_THINKING),
-        ),
+        input=PLANNING_PROMPT.format(goal=goal),
+        response_format={"type": "text", "mime_type": "application/json"},
+        # Without this the Pro model plans at its own default, which put
+        # team planning alone at tens of seconds.
+        generation_config={"thinking_level": PLANNER_THINKING},
     )
+    try:
+        from main import usage_tracker
+
+        usage_tracker.record(ORCHESTRATOR_MODEL, response, label="orch5")
+    except Exception:
+        pass
 
     specs: List[TeamSpec] = []
     try:
-        parsed = json.loads(response.text or "{}")
+        try:
+            from main import extract_interaction_text
+
+            raw_text = extract_interaction_text(response)
+        except ImportError:
+            raw_text = getattr(response, "output_text", None) or ""
+        parsed = json.loads(raw_text or "{}")
         if isinstance(parsed, list):
             parsed = parsed[0] if parsed else {}
         for team in parsed.get("teams", []):

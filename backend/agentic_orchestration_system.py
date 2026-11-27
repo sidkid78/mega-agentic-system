@@ -1,137 +1,273 @@
-from google.genai.types import FunctionCall, Tool
-from google import genai
-from google.genai import types
-from typing import Callable, List, Dict, Any
+import json
+from typing import Any, Callable, Dict, List
 from functools import partial
-from main import search_arxiv, search_pubmed, search_wikipedia, research_with_grounding
-from code_generation import generate_code, execute_code
+from google import genai
+
+from main import (
+    COMPLEX_MODEL,
+    DEFAULT_MODEL,
+    create_client,
+    extract_interaction_text,
+    gemini_interact,
+    research_with_grounding,
+    search_arxiv,
+    search_pubmed,
+    search_wikipedia,
+    usage_tracker,
+)
+from assistant_stream import build_function_result, dispatch_tool
+from code_generation import execute_code, generate_code
 from document_generation import generate_document
 from image_generation import generate_image
-from main import create_client, COMPLEX_MODEL, DEFAULT_MODEL
+
+
+ORCHESTRATOR_TOOL_SCHEMAS: List[Dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": "search_arxiv",
+        "description": "Search arXiv for academic papers.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+                "max_results": {"type": "integer", "description": "Maximum results (default 5)"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "search_pubmed",
+        "description": "Search PubMed for biomedical and life-sciences literature.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+                "max_results": {"type": "integer", "description": "Maximum results (default 5)"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "search_wikipedia",
+        "description": "Look up a topic summary on Wikipedia.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Topic or query"},
+                "sentences": {"type": "integer", "description": "Number of summary sentences"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "research_with_grounding",
+        "description": "Answer a question using live Google Search grounding.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Question to research"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "generate_image",
+        "description": "Generate images from a text prompt.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Image generation prompt"},
+                "aspect_ratio": {"type": "string", "description": "Aspect ratio (e.g. 1:1, 16:9)"},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "generate_document",
+        "description": "Render and save markdown content as a styled HTML or Markdown document.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "description": "Markdown content"},
+                "title": {"type": "string", "description": "Document title"},
+                "format": {"type": "string", "description": "'html' or 'markdown'"},
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "generate_code",
+        "description": "Generate code for natural-language requirements.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "requirements": {"type": "string", "description": "What the code should do"},
+                "language": {"type": "string", "description": "Target programming language"},
+            },
+            "required": ["requirements"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "execute_code",
+        "description": "Execute Python code in a subprocess and return stdout, stderr, and returncode.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "description": "Python code to execute"},
+            },
+            "required": ["code"],
+        },
+    },
+]
 
 
 class AgenticOrchestrator:
     """
-    Orchestrates complex tasks by intelligently selecting and coordinating multiple AI tools.
-    
-    This class provides a high-level interface for executing multi-step tasks that may require
-    various capabilities such as research, code generation, document creation, and image generation.
-    It uses the Gemini model to determine which tools to use and how to combine their results.
-    
-    Attributes:
-        client (genai.Client): The Gemini API client for making requests
-        tools (Dict[str, Callable]): Dictionary mapping tool names to their callable functions
+    Orchestrates complex tasks by intelligently selecting and coordinating multiple AI tools
+    via the Gemini Interactions API.
     """
-    
+
     def __init__(self, client: genai.Client):
-        """
-        Initialize the AgenticOrchestrator with a Gemini client.
-        
-        Args:
-            client (genai.Client): An initialized Gemini API client
-        """
-        self.client = client 
-        # Bind client to functions that need it
-        self.tools = {
-            'search_arxiv': search_arxiv,
-            'search_pubmed': search_pubmed,
-            'search_wikipedia': search_wikipedia,
-            'research_with_grounding': research_with_grounding,
-            'generate_image': partial(generate_image, client),
-            'generate_document': generate_document,
-            'generate_code': partial(generate_code, client),
-            'execute_code': execute_code,
+        """Initialize the AgenticOrchestrator with a Gemini client."""
+        self.client = client
+
+        def _generate_image_tool(prompt: str, aspect_ratio: str = "1:1") -> str:
+            imgs = generate_image(client, prompt, aspect_ratio=aspect_ratio)
+            return json.dumps({"generated_count": len(imgs), "aspect_ratio": aspect_ratio})
+
+        self.tools: Dict[str, Callable[..., Any]] = {
+            "search_arxiv": search_arxiv,
+            "search_pubmed": search_pubmed,
+            "search_wikipedia": search_wikipedia,
+            "research_with_grounding": partial(research_with_grounding, client=client),
+            "generate_image": _generate_image_tool,
+            "generate_document": generate_document,
+            "generate_code": partial(generate_code, client),
+            "execute_code": execute_code,
         }
 
-    def execute_task(self, task: str) -> str:
+    def execute_task(self, task: str, max_rounds: int = 6) -> str:
         """
         Execute a complex task by automatically selecting and using appropriate tools.
-        
-        The method sends the task to the Gemini model, which decides which tools to use.
-        If function calls are made, it executes them and sends the results back to the model
-        for final processing and response generation.
-        
-        Args:
-            task (str): A natural language description of the task to execute
-            
-        Returns:
-            str: The final response text after tool execution and processing
-            
-        Example:
-            >>> orchestrator = AgenticOrchestrator(client)
-            >>> result = orchestrator.execute_task("Research quantum computing and create a summary")
-            >>> print(result)
         """
+        pending_input: Any = task
+        prev_id: str | None = None
 
-        # First, let the model decide which tools to use
-        response = self.client.models.generate_content(
-            model=COMPLEX_MODEL,
-            contents=task,
-            config=types.GenerateContentConfig(
-                tools=list(self.tools.values())
-            )
-        )
+        for _ in range(max_rounds):
+            kwargs: Dict[str, Any] = {
+                "model": COMPLEX_MODEL,
+                "input": pending_input,
+                "tools": ORCHESTRATOR_TOOL_SCHEMAS,
+            }
+            if prev_id:
+                kwargs["previous_interaction_id"] = prev_id
 
-        # Handle function calls
-        if response.function_calls:
-            results = []
-            for fc in response.function_calls:
-                tool_func = self.tools[fc.name]
-                result = tool_func(**dict(fc.args))
-                results.append(result)
+            interaction = gemini_interact(self.client, label="orchestrator", **kwargs)
+            if getattr(interaction, "id", None):
+                prev_id = interaction.id
 
-            # Send results back to model
-            final_response = self.client.models.generate_content(
-                model=COMPLEX_MODEL,
-                contents=[
-                    task,
-                    response.candidates[0].content,
-                    types.Content(
-                        role="tool",
-                        parts=[types.Part.from_function_response(
-                            name=fc.name,
-                            response={"result": result}
-                        ) for fc, result in zip(response.function_calls, results)]
-                    )
-                ]
-            )
-            return final_response.text
-        else:
-            # No function calls needed, return direct response
-            return response.text
+            calls = [
+                step
+                for step in (getattr(interaction, "steps", None) or [])
+                if getattr(step, "type", None) == "function_call"
+            ]
+            if not calls:
+                return extract_interaction_text(interaction)
 
-    def stream_research_response(self, query: str):
+            pending_input = [
+                build_function_result(
+                    getattr(call, "id", "") or "",
+                    getattr(call, "name", "") or "",
+                    dispatch_tool(
+                        self.tools,
+                        getattr(call, "name", "") or "",
+                        getattr(call, "arguments", None) or {},
+                    ),
+                )
+                for call in calls
+            ]
+
+        return f"Reached max tool rounds ({max_rounds}) without a final answer."
+
+    def stream_research_response(self, query: str, max_rounds: int = 6):
         """
-        Stream research responses in real-time for better user experience.
-        
-        This method generates responses incrementally, yielding text chunks and function call
-        notifications as they become available. This is useful for long-running research tasks
-        where you want to provide immediate feedback to users.
-        
-        Args:
-            query (str): The research query to process
-            
-        Yields:
-            str: Text chunks from the model response or function call notifications
-            
-        Example:
-            >>> for chunk in orchestrator.stream_research_response("Find papers on neural networks"):
-            ...     print(chunk, end='', flush=True)
+        Stream research responses in real-time via the Interactions API.
+        Executes tool calls between streamed rounds until a final text answer completes.
         """
-        response = self.client.models.generate_content_stream(
-            model=DEFAULT_MODEL,
-            contents=query,
-            config=types.GenerateContentConfig(
-                tools=[search_arxiv, search_wikipedia, search_pubmed, research_with_grounding, generate_code, generate_document, generate_image, execute_code]
-            )
-        )
+        pending_input: Any = query
+        prev_id: str | None = None
 
-        for chunk in response:
-            if chunk.text:
-                yield chunk.text 
-            elif chunk.function_calls:
-                for fc in chunk.function_calls:
-                    yield f"\n[Calling {fc.name}...]\n"
+        for _ in range(max_rounds):
+            kwargs: Dict[str, Any] = {
+                "model": DEFAULT_MODEL,
+                "input": pending_input,
+                "tools": ORCHESTRATOR_TOOL_SCHEMAS,
+                "stream": True,
+            }
+            if prev_id:
+                kwargs["previous_interaction_id"] = prev_id
+
+            calls: List[Dict[str, str]] = []
+            current: Dict[str, str] = {}
+
+            for event in self.client.interactions.create(**kwargs):
+                etype = getattr(event, "event_type", None)
+                if etype == "interaction.created":
+                    interaction = getattr(event, "interaction", None)
+                    if interaction is not None and getattr(interaction, "id", None):
+                        prev_id = interaction.id
+                elif etype == "step.start":
+                    step = getattr(event, "step", None)
+                    if step is not None and getattr(step, "type", None) == "function_call":
+                        current = {
+                            "id": getattr(step, "id", "") or "",
+                            "name": getattr(step, "name", "") or "",
+                            "arguments": "",
+                        }
+                        yield f"\n[Calling {current['name']}...]\n"
+                elif etype == "step.delta":
+                    delta = getattr(event, "delta", None)
+                    dtype = getattr(delta, "type", None) if delta is not None else None
+                    if dtype == "text":
+                        text = getattr(delta, "text", "") or ""
+                        if text:
+                            yield text
+                    elif dtype == "arguments_delta" and current:
+                        current["arguments"] += getattr(delta, "arguments", "") or ""
+                elif etype in ("step.stop", "step.done") and current:
+                    calls.append(current)
+                    current = {}
+                elif etype == "interaction.completed":
+                    interaction = getattr(event, "interaction", None)
+                    if interaction is not None:
+                        if getattr(interaction, "id", None):
+                            prev_id = interaction.id
+                        try:
+                            usage_tracker.record(DEFAULT_MODEL, interaction, label="orchestrator")
+                        except Exception:
+                            pass
+
+            if current:
+                calls.append(current)
+
+            if not calls:
+                return
+
+            pending_input = [
+                build_function_result(
+                    call["id"],
+                    call["name"],
+                    dispatch_tool(self.tools, call["name"], call["arguments"]),
+                )
+                for call in calls
+            ]
 
 # Example Usage of all capabilities of the orchestrator
 if __name__ == "__main__":

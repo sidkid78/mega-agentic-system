@@ -59,7 +59,54 @@ def _images_from_interaction(interaction: Any) -> List[Image.Image]:
     return images
 
 
-def _validate(model: str, aspect_ratio: Optional[str], image_size: Optional[str], number_of_images: int) -> None:
+def _record_usage(model: str, interaction: Any, label: str = "images") -> None:
+    """Safely record Interactions API token usage without breaking callers."""
+    try:
+        from main import usage_tracker
+
+        usage_tracker.record(model, interaction, label=label)
+    except Exception:
+        pass
+
+
+def _coerce_reference_image(ref: Any) -> Dict[str, Any]:
+    """Convert a PIL Image, base64/data-URL string, bytes tuple, or dict to an Interactions image part."""
+    import base64
+
+    if isinstance(ref, Image.Image):
+        return _image_part(ref)
+    if isinstance(ref, dict):
+        raw_data = str(ref.get("data", ""))
+        mime = str(ref.get("mime_type") or "image/png")
+        if raw_data.startswith("data:") and ";base64," in raw_data:
+            header, raw_data = raw_data.split(";base64,", 1)
+            mime = header.split(":", 1)[1] or mime
+        return {"type": "image", "data": raw_data, "mime_type": mime}
+    if isinstance(ref, tuple) and len(ref) == 2:
+        raw_bytes, mime = ref
+        return {
+            "type": "image",
+            "data": base64.b64encode(raw_bytes).decode("ascii"),
+            "mime_type": str(mime or "image/png"),
+        }
+    if isinstance(ref, str):
+        mime = "image/png"
+        data = ref
+        if data.startswith("data:") and ";base64," in data:
+            header, data = data.split(";base64,", 1)
+            mime = header.split(":", 1)[1] or mime
+        return {"type": "image", "data": data, "mime_type": mime}
+    raise ValueError(f"Unsupported reference image type: {type(ref).__name__}")
+
+
+def _validate(
+    model: str,
+    aspect_ratio: Optional[str],
+    image_size: Optional[str],
+    number_of_images: int,
+    thinking_level: Optional[str] = None,
+    reference_count: int = 0,
+) -> None:
     if model.startswith("imagen-"):
         raise ValueError(
             f"{model} was shut down on 2026-08-17. Use {DEFAULT_IMAGE_MODEL}, "
@@ -72,6 +119,10 @@ def _validate(model: str, aspect_ratio: Optional[str], image_size: Optional[str]
     if model == LITE_IMAGE_MODEL and image_size not in (None, "1K"):
         # The API answers this with a bare 404 "Requested entity was not found".
         raise ValueError(f"{LITE_IMAGE_MODEL} only produces 1K images; use {DEFAULT_IMAGE_MODEL} for {image_size}")
+    if thinking_level is not None and thinking_level not in ("minimal", "low", "medium", "high"):
+        raise ValueError("thinking_level must be one of 'minimal', 'low', 'medium', or 'high'")
+    if reference_count > 14:
+        raise ValueError("At most 14 reference images are supported per request")
     if not 1 <= number_of_images <= MAX_IMAGES_PER_REQUEST:
         raise ValueError(f"number_of_images must be between 1 and {MAX_IMAGES_PER_REQUEST}")
 
@@ -107,6 +158,7 @@ def _run(
             input=model_input,
             response_format=response_format,
         )
+        _record_usage(model, interaction, label="images")
         return _images_from_interaction(interaction)
 
     results = _in_parallel(call, number_of_images)
@@ -114,6 +166,116 @@ def _run(
     if not generated:
         raise RuntimeError(f"{model} returned no image for this prompt")
     return generated
+
+
+def run_nano_banana(
+    client: genai.Client,
+    prompt: str,
+    *,
+    model: str = DEFAULT_IMAGE_MODEL,
+    aspect_ratio: Optional[str] = None,
+    image_size: Optional[str] = None,
+    thinking_level: Optional[str] = None,
+    use_search_grounding: bool = False,
+    use_image_search: bool = False,
+    previous_interaction_id: Optional[str] = None,
+    video_url: Optional[str] = None,
+    reference_images: Sequence[Any] = (),
+    include_text: bool = False,
+) -> Dict[str, Any]:
+    """Full Nano Banana Interactions API entrypoint.
+
+    Supports thinking levels, web/image search grounding, multi-turn refinement via
+    `previous_interaction_id`, video context via `video_url`, up to 14 reference
+    images, and combined text+image responses when `include_text=True`.
+    """
+    from main import extract_interaction_grounding, extract_interaction_text
+
+    refs = list(reference_images or ())
+    _validate(
+        model,
+        aspect_ratio,
+        image_size,
+        1,
+        thinking_level=thinking_level,
+        reference_count=len(refs),
+    )
+
+    content_parts: List[Dict[str, Any]] = []
+    if refs or video_url:
+        content_parts.append({"type": "text", "text": prompt})
+        for ref in refs:
+            content_parts.append(_coerce_reference_image(ref))
+        if video_url:
+            content_parts.append({"type": "video", "uri": video_url})
+        model_input: Any = content_parts
+    else:
+        model_input = prompt
+
+    kwargs: Dict[str, Any] = {
+        "model": model,
+        "input": model_input,
+    }
+    if previous_interaction_id:
+        kwargs["previous_interaction_id"] = previous_interaction_id
+
+    tools: List[Dict[str, Any]] = []
+    if use_search_grounding or use_image_search:
+        search_types: List[str] = []
+        if use_search_grounding:
+            search_types.append("web_search")
+        if use_image_search:
+            search_types.append("image_search")
+        tools.append({"type": "google_search", "search_types": search_types})
+    if tools:
+        kwargs["tools"] = tools
+
+    generation_config: Dict[str, Any] = {}
+    if thinking_level:
+        generation_config["thinking_level"] = thinking_level
+
+    if include_text:
+        kwargs["response_modalities"] = ["text", "image"]
+        image_config: Dict[str, str] = {}
+        if aspect_ratio:
+            image_config["aspect_ratio"] = aspect_ratio
+        if image_size:
+            image_config["image_size"] = image_size
+        if image_config:
+            generation_config["image_config"] = image_config
+    else:
+        response_format: Dict[str, str] = {"type": "image"}
+        if aspect_ratio:
+            response_format["aspect_ratio"] = aspect_ratio
+        if image_size:
+            response_format["image_size"] = image_size
+        kwargs["response_format"] = response_format
+
+    if generation_config:
+        kwargs["generation_config"] = generation_config
+
+    interaction = client.interactions.create(**kwargs)
+    _record_usage(model, interaction, label="images")
+
+    images = _images_from_interaction(interaction)
+    text = extract_interaction_text(interaction)
+    _, grounding_sources = extract_interaction_grounding(interaction)
+    thought_signatures = [
+        getattr(step, "signature", None)
+        for step in (getattr(interaction, "steps", None) or [])
+        if getattr(step, "type", None) == "thought" and getattr(step, "signature", None)
+    ]
+
+    if not images and not text:
+        raise RuntimeError(f"{model} returned no output for this prompt")
+
+    return {
+        "images": images,
+        "text": text,
+        "thought_signatures": thought_signatures,
+        "interaction_id": getattr(interaction, "id", None),
+        "grounding_sources": grounding_sources,
+    }
 
 
 def _in_parallel(call: Callable[[int], List[Image.Image]], count: int) -> List[List[Image.Image]]:

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neural Networks Basics</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            line-height: 1.6;
+            background-color: #ffffff;
+            color: #333333;
+        }
+        h1, h2, h3, h4, h5, h6 {
+            color: #2c3e50;
+            margin-top: 24px;
+            margin-bottom: 16px;
+            font-weight: 600;
+            line-height: 1.25;
+        }
+        h1 { font-size: 2em; border-bottom: 2px solid #2c3e50; padding-bottom: 0.3em; }
+        h2 { font-size: 1.5em; border-bottom: 1px solid #f4f4f4; padding-bottom: 0.3em; }
+        h3 { font-size: 1.25em; }
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+        pre {
+            background-color: #f4f4f4;
+            padding: 16px;
+            border-radius: 6px;
+            overflow-x: auto;
+            line-height: 1.45;
+        }
+        pre code {
+            background-color: transparent;
+            padding: 0;
+        }
+        blockquote {
+            border-left: 4px solid #2c3e50;
+            margin: 0;
+            padding-left: 16px;
+            color: #6a737d;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 16px 0;
+        }
+        th, td {
+            border: 1px solid #f4f4f4;
+            padding: 8px 12px;
+            text-align: left;
+        }
+        th {
+            background-color: #f4f4f4;
+            font-weight: 600;
+        }
+        .toc {
+            background-color: #f4f4f4;
+            padding: 20px;
+            border-radius: 6px;
+            margin-bottom: 30px;
+        }
+        .toc h2 {
+            margin-top: 0;
+        }
+        a {
+            color: #2c3e50;
+            text-decoration: none;
+        }
+        a:hover {
+            text-decoration: underline;
+        }
+        .footer {
+            margin-top: 50px;
+            padding-top: 20px;
+            border-top: 1px solid #f4f4f4;
+            font-size: 0.9em;
+            color: #6a737d;
+        }
+        @media print {
+            body { max-width: 100%; padding: 20px; }
+            .toc { page-break-after: always; }
+        }
+    </style>
+</head>
+<body>
+    <h1>Neural Networks Basics</h1>
+    
+    <h1 id="introduction-to-neural-networks-the-architecture-of-modern-ai">Introduction to Neural Networks: The Architecture of Modern AI</h1>
+<p>At the heart of modern artificial intelligence lies the Artificial Neural Network (ANN). Inspired by the biological structure of the human brain, neural networks are computational models designed to recognize patterns, interpret complex data, and make decisions. From facial recognition on smartphones to autonomous driving, neural networks power the technologies that define our digital age. </p>
+<p>This document explores the fundamental concepts, structural architecture, and learning mechanisms behind these powerful systems.</p>
+<hr />
+<h2 id="1-the-anatomy-of-a-neural-network">1. The Anatomy of a Neural Network</h2>
+<p>To understand how neural networks operate, we must first look at their structural components. Like their biological counterparts, artificial neural networks are built from interconnected processing units.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[Input Layer]  --&gt;  [Hidden Layers]  --&gt;  [Output Layer]</span>
+<span class="w"> </span><span class="na">(Raw Data)       (Feature Extraction)     (Prediction)</span>
+</code></pre></div>
+
+<h3 id="the-artificial-neuron-perceptron">The Artificial Neuron (Perceptron)</h3>
+<p>The basic building block of a neural network is the artificial neuron, or node. It processes information through a simple mathematical sequence:
+1. <strong>Inputs and Weights:</strong> The neuron receives numerical inputs. Each input is multiplied by a "weight," which represents the importance or strength of that connection.
+2. <strong>Bias:</strong> A "bias" value is added to the weighted sum. The bias allows the network to shift the activation function up or down, helping it better fit the data.
+3. <strong>Activation Function:</strong> The final sum is passed through an activation function (such as ReLU or Sigmoid). This function introduces non-linearity, enabling the network to learn complex, non-linear patterns rather than just simple straight lines.</p>
+<h3 id="layered-architecture">Layered Architecture</h3>
+<p>Neurons are organized into three distinct types of layers:
+*   <strong>Input Layer:</strong> This layer receives the raw data (e.g., individual pixel values of an image). No computational processing happens here.
+*   <strong>Hidden Layers:</strong> Positioned between the input and output, these intermediate layers perform the heavy lifting of feature extraction. The term "deep learning" refers to neural networks that contain multiple hidden layers.
+*   <strong>Output Layer:</strong> The final layer translates the processed information into a usable output, such as a classification (e.g., "cat" or "dog") or a numerical prediction (e.g., housing prices).</p>
+<hr />
+<h2 id="2-how-neural-networks-learn">2. How Neural Networks Learn</h2>
+<p>A neural network starts with no inherent knowledge; its initial weights and biases are set to random values. It learns through an iterative, three-step feedback loop.</p>
+<h3 id="phase-1-forward-propagation">Phase 1: Forward Propagation</h3>
+<p>During forward propagation, data enters the input layer and travels forward through the hidden layers. Each neuron performs its calculations and passes the output to the next layer. Eventually, the output layer produces a prediction.</p>
+<h3 id="phase-2-calculating-the-loss">Phase 2: Calculating the Loss</h3>
+<p>Once a prediction is made, it is compared against the actual correct answer (the ground truth). A mathematical formula called the <strong>Loss Function</strong> calculates the discrepancy, or "error," between the predicted value and the actual value. A high loss means the network performed poorly, while a low loss means it was highly accurate.</p>
+<h3 id="phase-3-backpropagation-and-optimization">Phase 3: Backpropagation and Optimization</h3>
+<p>To minimize this error, the network must adjust its weights and biases. Through a process called <strong>Backpropagation</strong>, the error is sent backward through the network. </p>
+<p>An optimization algorithm—most commonly <strong>Gradient Descent</strong>—calculates how much each specific weight contributed to the overall error. The algorithm then adjusts the weights in the direction that reduces the error. By repeating this cycle millions of times across a large dataset, the network's accuracy continuously improves.</p>
+<hr />
+<h2 id="3-real-world-applications">3. Real-World Applications</h2>
+<p>Because of their ability to process vast amounts of unstructured data, neural networks are utilized across nearly every industry:</p>
+<ul>
+<li><strong>Computer Vision:</strong> Enabling medical imaging diagnostics, security facial recognition, and autonomous vehicle navigation.</li>
+<li><strong>Natural Language Processing (NLP):</strong> Powering digital assistants, real-time language translation, and generative AI writing tools.</li>
+<li><strong>Predictive Analytics:</strong> Forecasting stock market trends, weather patterns, and detecting fraudulent financial transactions.</li>
+</ul>
+<hr />
+<h2 id="conclusion">Conclusion</h2>
+<p>Artificial Neural Networks have revolutionized our relationship with technology. By mimicking the basic principles of biological brains—processing inputs through interconnected layers and learning from mistakes—neural networks transform raw data into actionable intelligence. As computational power and data availability continue to expand, these networks will remain the cornerstone of future technological innovation.</p>
+    <div class="footer">
+        <p>Generated on 2026-05-24 at 23:26</p>
+    </div>
+</body>
+</html>

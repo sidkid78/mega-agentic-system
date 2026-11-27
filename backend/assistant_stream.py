@@ -103,6 +103,43 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
 ]
 
 
+def dispatch_tool(
+    tools: Dict[str, Callable[..., Any]],
+    name: str,
+    raw_args: Any,
+) -> str:
+    """Execute a registered tool with dict or JSON-string arguments."""
+    fn = tools.get(name)
+    if fn is None:
+        return json.dumps({"error": f"Unknown tool: {name}"})
+    if isinstance(raw_args, dict):
+        args = raw_args
+    else:
+        raw_str = str(raw_args or "")
+        try:
+            args = json.loads(raw_str) if raw_str.strip() else {}
+        except json.JSONDecodeError as exc:
+            return json.dumps({"error": f"Could not parse arguments: {exc}"})
+    try:
+        result = fn(**args)
+    except TypeError as exc:
+        return json.dumps({"error": f"Bad arguments for {name}: {exc}"})
+    except Exception as exc:
+        logger.warning(f"Assistant tool {name} failed: {exc}")
+        return json.dumps({"error": f"{name} failed: {exc}"})
+    return result if isinstance(result, str) else json.dumps(result, default=str)
+
+
+def build_function_result(call_id: str, name: str, output: str) -> Dict[str, Any]:
+    """Format an Interactions API function_result block."""
+    return {
+        "type": "function_result",
+        "name": name,
+        "call_id": call_id,
+        "result": {"content": [{"type": "text", "text": output}]},
+    }
+
+
 class StreamingResearchAssistant:
     """One conversation. Hold an instance per user/session."""
 
@@ -110,6 +147,7 @@ class StreamingResearchAssistant:
         self.client = client
         # The API keeps the history; this is our handle on it.
         self.previous_interaction_id: Optional[str] = None
+        self._history: List[Dict[str, str]] = []
         self._tools: Dict[str, Callable[..., Any]] = {
             "search_arxiv": search_arxiv,
             "search_pubmed": search_pubmed,
@@ -122,25 +160,16 @@ class StreamingResearchAssistant:
     def reset(self) -> None:
         """Start a fresh conversation."""
         self.previous_interaction_id = None
+        self._history.clear()
+
+    def get_history(self) -> List[Dict[str, str]]:
+        """Return the recorded conversation turns in role/content format."""
+        return list(self._history)
 
     # -- tool execution ---------------------------------------------------
 
-    def _run_tool(self, name: str, raw_args: str) -> str:
-        fn = self._tools.get(name)
-        if fn is None:
-            return json.dumps({"error": f"Unknown tool: {name}"})
-        try:
-            args = json.loads(raw_args) if raw_args.strip() else {}
-        except json.JSONDecodeError as exc:
-            return json.dumps({"error": f"Could not parse arguments: {exc}"})
-        try:
-            result = fn(**args)
-        except TypeError as exc:
-            return json.dumps({"error": f"Bad arguments for {name}: {exc}"})
-        except Exception as exc:
-            logger.warning(f"Assistant tool {name} failed: {exc}")
-            return json.dumps({"error": f"{name} failed: {exc}"})
-        return result if isinstance(result, str) else json.dumps(result, default=str)
+    def _run_tool(self, name: str, raw_args: Any) -> str:
+        return dispatch_tool(self._tools, name, raw_args)
 
     # -- streaming --------------------------------------------------------
 
@@ -172,7 +201,10 @@ class StreamingResearchAssistant:
                 return
 
             if not calls:
-                yield {"type": "done", "text": "".join(answer_parts)}
+                final_text = "".join(answer_parts)
+                self._history.append({"role": "user", "content": message})
+                self._history.append({"role": "model", "content": final_text})
+                yield {"type": "done", "text": final_text}
                 return
 
             # The model asked for tools: run them and feed the results back.
@@ -181,18 +213,18 @@ class StreamingResearchAssistant:
                 yield {"type": "tool_call", "name": call["name"], "arguments": call["arguments"]}
                 output = self._run_tool(call["name"], call["arguments"])
                 yield {"type": "tool_result", "name": call["name"], "chars": len(output)}
-                results.append({
-                    "type": "function_result",
-                    "name": call["name"],
-                    "call_id": call["id"],
-                    "result": {"content": [{"type": "text", "text": output}]},
-                })
+                results.append(build_function_result(call["id"], call["name"], output))
             pending_input = results
 
+        final_text = (
+            "".join(answer_parts)
+            or f"Stopped after {MAX_TOOL_ROUNDS} tool rounds without a final answer."
+        )
+        self._history.append({"role": "user", "content": message})
+        self._history.append({"role": "model", "content": final_text})
         yield {
             "type": "done",
-            "text": "".join(answer_parts) or
-                    f"Stopped after {MAX_TOOL_ROUNDS} tool rounds without a final answer.",
+            "text": final_text,
         }
 
     def _stream_turn(self, turn_input: Any) -> Iterator[Dict[str, Any]]:
@@ -252,6 +284,18 @@ class StreamingResearchAssistant:
                 if current:
                     yield current
                     current = {}
+
+            elif etype == "interaction.completed":
+                interaction = getattr(event, "interaction", None)
+                if interaction is not None:
+                    if getattr(interaction, "id", None):
+                        self.previous_interaction_id = interaction.id
+                    try:
+                        from main import usage_tracker
+
+                        usage_tracker.record(DEFAULT_MODEL, interaction, label="assistant")
+                    except Exception:
+                        pass
 
         if current:  # stream ended without an explicit step.stop
             yield current

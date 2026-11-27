@@ -1,7 +1,7 @@
 import json
 import pandas as pd
 from google import genai
-from main import DEFAULT_MODEL, gemini_generate
+from main import DEFAULT_MODEL, extract_interaction_text, gemini_interact
 
 
 def analyze_missing_data(csv_path: str, client: genai.Client) -> str:
@@ -55,17 +55,17 @@ def analyze_missing_data(csv_path: str, client: genai.Client) -> str:
                 The missing field is: {col_name}
                 Generate a specific question to fill this missing value."""
                 
-                response = gemini_generate(
+                interaction = gemini_interact(
                     client,
-                    DEFAULT_MODEL,
-                    prompt,
                     label="csv",
+                    model=DEFAULT_MODEL,
+                    input=prompt,
                 )
-                
+
                 missing_cells.append({
                     'row': row_idx,
                     'column': col_idx,
-                    'question': response.text.strip(),
+                    'question': extract_interaction_text(interaction).strip(),
                     'context': str(context)
                 })
     

@@ -1,10 +1,18 @@
 from google import genai
-from google.genai import types
 from pydantic import BaseModel, Field
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, Dict, List, Optional
 import json
 import time
+
+from assistant_stream import build_function_result, dispatch_tool
+from main import (
+    COMPLEX_MODEL,
+    DEFAULT_MODEL,
+    LITE_MODEL,
+    extract_interaction_text,
+    gemini_interact,
+)
 
 # ============================================================================
 # PYDANTIC SCHEMAS FOR STRUCTURED OUTPUTS
@@ -111,31 +119,126 @@ def list_directory(directory: str = ".", recursive: bool = False) -> str:
     
     return json.dumps({"files": files, "count": len(files)}, indent=2)
 
+_SEARCH_CODEBASE_SCHEMA: Dict[str, Any] = {
+    "type": "function",
+    "name": "search_codebase",
+    "description": "Search the codebase for files matching a query.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Search term or pattern"},
+            "file_extensions": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional list of file extensions to filter",
+            },
+        },
+        "required": ["query"],
+    },
+}
+
+_READ_FILE_SCHEMA: Dict[str, Any] = {
+    "type": "function",
+    "name": "read_file",
+    "description": "Read contents of a file.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "file_path": {"type": "string", "description": "Path to the file"},
+            "start_line": {"type": "integer", "description": "Optional starting line number"},
+            "end_line": {"type": "integer", "description": "Optional ending line number"},
+        },
+        "required": ["file_path"],
+    },
+}
+
+_LIST_DIRECTORY_SCHEMA: Dict[str, Any] = {
+    "type": "function",
+    "name": "list_directory",
+    "description": "List files in a directory.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "directory": {"type": "string", "description": "Directory path"},
+            "recursive": {"type": "boolean", "description": "Whether to list recursively"},
+        },
+    },
+}
+
+
+def _run_tool_loop(
+    client: genai.Client,
+    model: str,
+    prompt: str,
+    *,
+    system_instruction: str,
+    tools: List[Dict[str, Any]],
+    tool_map: Dict[str, Callable[..., Any]],
+    temperature: Optional[float] = None,
+    max_rounds: int = 8,
+) -> str:
+    """Drive an Interactions API function-calling loop until final text output."""
+    pending_input: Any = prompt
+    prev_id: Optional[str] = None
+
+    for _ in range(max_rounds):
+        kwargs: Dict[str, Any] = {
+            "model": model,
+            "input": pending_input,
+            "tools": tools,
+        }
+        if prev_id:
+            kwargs["previous_interaction_id"] = prev_id
+        else:
+            kwargs["system_instruction"] = system_instruction
+        if temperature is not None:
+            kwargs["generation_config"] = {"temperature": temperature}
+
+        interaction = gemini_interact(client, label="scout_plan_build", **kwargs)
+        if getattr(interaction, "id", None):
+            prev_id = interaction.id
+
+        calls = [
+            step
+            for step in (getattr(interaction, "steps", None) or [])
+            if getattr(step, "type", None) == "function_call"
+        ]
+        if not calls:
+            return extract_interaction_text(interaction)
+
+        pending_input = [
+            build_function_result(
+                getattr(call, "id", "") or "",
+                getattr(call, "name", "") or "",
+                dispatch_tool(
+                    tool_map,
+                    getattr(call, "name", "") or "",
+                    getattr(call, "arguments", None) or {},
+                ),
+            )
+            for call in calls
+        ]
+
+    return f"Reached max tool rounds ({max_rounds})."
+
+
 # ============================================================================
 # SCOUT AGENT
 # ============================================================================
 
 class ScoutAgent:
     """Fast agent that finds relevant files in the codebase."""
-    
-    def __init__(self, client: genai.Client, model: str = "gemini-3.1-flash-lite"):
+
+    def __init__(self, client: genai.Client, model: str = LITE_MODEL):
         self.client = client
         self.model = model
-        
+
     def scout(self, user_request: str, codebase_root: str = ".") -> ScoutOutput:
-        """Execute the scout phase.
-        
-        Args:
-            user_request: The user's original request
-            codebase_root: Root directory of the codebase
-            
-        Returns:
-            ScoutOutput with relevant files identified
-        """
+        """Execute the scout phase."""
         print(f"\n{'='*80}")
         print("SCOUT PHASE: Finding relevant files...")
         print(f"{'='*80}\n")
-        
+
         # Phase 1: Use tools to explore codebase
         print("Phase 1: Exploring codebase with tools...")
         exploration_instruction = """You are a codebase explorer. Use the available tools to:
@@ -145,24 +248,26 @@ class ScoutAgent:
 
 Provide a detailed report of what you found."""
 
-        exploration_response = self.client.models.generate_content(
-            model=self.model,
-            contents=f"""User Request: {user_request}
+        exploration_findings = _run_tool_loop(
+            self.client,
+            self.model,
+            f"""User Request: {user_request}
 
 Codebase Root: {codebase_root}
 
 Use the search_codebase, list_directory, and read_file tools to explore the codebase.
 Find all files that might be relevant to this request.""",
-            config=types.GenerateContentConfig(
-                system_instruction=exploration_instruction,
-                tools=[search_codebase, list_directory, read_file],
-                temperature=0.3,
-            )
+            system_instruction=exploration_instruction,
+            tools=[_SEARCH_CODEBASE_SCHEMA, _LIST_DIRECTORY_SCHEMA, _READ_FILE_SCHEMA],
+            tool_map={
+                "search_codebase": search_codebase,
+                "list_directory": list_directory,
+                "read_file": read_file,
+            },
+            temperature=0.3,
         )
-        
-        exploration_findings = exploration_response.text
         print(f"✓ Exploration complete\n")
-        
+
         # Phase 2: Convert findings to structured output
         print("Phase 2: Structuring findings...")
         structuring_instruction = """You are a data structuring agent. 
@@ -173,42 +278,47 @@ Take the exploration findings and convert them into a structured format with:
 
 Be precise and thorough."""
 
-        structure_response = self.client.models.generate_content(
+        structure_interaction = gemini_interact(
+            self.client,
+            label="scout_plan_build",
             model=self.model,
-            contents=f"""User Request: {user_request}
+            input=f"""User Request: {user_request}
 
 Exploration Findings:
 {exploration_findings}
 
 Convert these findings into a structured list of relevant files.""",
-            config=types.GenerateContentConfig(
-                system_instruction=structuring_instruction,
-                response_mime_type="application/json",
-                response_schema=ScoutOutput,
-                temperature=0.3,
-            )
+            system_instruction=structuring_instruction,
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": ScoutOutput.model_json_schema(),
+            },
+            generation_config={"temperature": 0.3},
         )
-        
-        scout_output = ScoutOutput.model_validate_json(structure_response.text)
+
+        scout_output = ScoutOutput.model_validate_json(
+            extract_interaction_text(structure_interaction)
+        )
         print(f"✓ Structuring complete\n")
-        
+
         # Save to file for the next agent
         with open("relevant_files.md", "w") as f:
             f.write("# Relevant Files for Task\n\n")
             f.write(f"**Task:** {user_request}\n\n")
             f.write(f"**Summary:** {scout_output.summary}\n\n")
             f.write("## Files to Modify\n\n")
-            
+
             for file_ref in scout_output.relevant_files:
                 f.write(f"### {file_ref.file_path}\n")
                 f.write(f"**Reason:** {file_ref.reason}\n")
                 if file_ref.line_numbers:
                     f.write(f"**Lines:** {file_ref.line_numbers}\n")
                 f.write("\n")
-        
+
         print(f"✓ Scout complete! Found {len(scout_output.relevant_files)} relevant files")
         print(f"✓ Saved to relevant_files.md\n")
-        
+
         return scout_output
 
 # ============================================================================
@@ -217,35 +327,26 @@ Convert these findings into a structured list of relevant files.""",
 
 class PlannerAgent:
     """Strategic planning agent that creates execution blueprint."""
-    
-    def __init__(self, client: genai.Client, model: str = "gemini-3.5-flash"):
+
+    def __init__(self, client: genai.Client, model: str = COMPLEX_MODEL):
         self.client = client
         self.model = model
-        
+
     def plan(
-        self, 
+        self,
         user_request: str,
         scout_output: ScoutOutput,
         documentation_urls: List[str] = None
     ) -> ExecutionPlan:
-        """Execute the planning phase.
-        
-        Args:
-            user_request: The user's original request
-            scout_output: Output from the scout phase
-            documentation_urls: Optional URLs to relevant documentation
-            
-        Returns:
-            ExecutionPlan with detailed steps
-        """
+        """Execute the planning phase."""
         print(f"\n{'='*80}")
         print("PLAN PHASE: Creating execution blueprint...")
         print(f"{'='*80}\n")
-        
+
         # Read the scout's treasure map
         with open("relevant_files.md", "r") as f:
             scout_map = f.read()
-        
+
         # System instruction for the planner
         system_instruction = """You are a strategic planning agent. Your job is to synthesize 
 information and create a detailed, step-by-step execution plan.
@@ -271,10 +372,12 @@ Think like an architect creating a blueprint - every detail matters."""
             doc_context = "\n\n## Documentation References\n"
             for url in documentation_urls:
                 doc_context += f"- {url}\n"
-        
-        response = self.client.models.generate_content(
+
+        interaction = gemini_interact(
+            self.client,
+            label="scout_plan_build",
             model=self.model,
-            contents=f"""User Request: {user_request}
+            input=f"""User Request: {user_request}
 
 {scout_map}
 
@@ -282,46 +385,49 @@ Think like an architect creating a blueprint - every detail matters."""
 
 Create a detailed execution plan with specific steps to fulfill this request.
 Consider the files identified by the scout and create a logical sequence of modifications.""",
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                response_schema=ExecutionPlan,
-                temperature=0.5,  # Moderate temperature for creative planning
-                thinking_config=types.ThinkingConfig(
-                    thinking_budget=2048  # Give planner room to think
-                )
-            )
+            system_instruction=system_instruction,
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": ExecutionPlan.model_json_schema(),
+            },
+            generation_config={
+                "temperature": 0.5,
+                "thinking_level": "medium",
+            },
         )
-        
-        execution_plan = ExecutionPlan.model_validate_json(response.text)
-        
+
+        execution_plan = ExecutionPlan.model_validate_json(
+            extract_interaction_text(interaction)
+        )
+
         # Save plan to file
         with open("plan.md", "w") as f:
             f.write("# Execution Plan\n\n")
             f.write(f"**Task:** {user_request}\n\n")
-            
+
             if execution_plan.dependencies:
                 f.write("## Dependencies\n")
                 for dep in execution_plan.dependencies:
                     f.write(f"- {dep}\n")
                 f.write("\n")
-            
+
             if execution_plan.risks:
                 f.write("## Risks & Considerations\n")
                 for risk in execution_plan.risks:
                     f.write(f"- {risk}\n")
                 f.write("\n")
-            
+
             f.write("## Execution Steps\n\n")
             for step in execution_plan.steps:
                 f.write(f"### Step {step.step_number}: {step.description}\n\n")
                 f.write(f"**Files:** {', '.join(step.files_involved)}\n\n")
                 f.write(f"**Rationale:** {step.rationale}\n\n")
                 f.write("---\n\n")
-        
+
         print(f"✓ Plan complete! Created {len(execution_plan.steps)} steps")
         print(f"✓ Saved to plan.md\n")
-        
+
         return execution_plan
 
 # ============================================================================
@@ -330,28 +436,21 @@ Consider the files identified by the scout and create a logical sequence of modi
 
 class BuilderAgent:
     """Execution agent that implements the plan."""
-    
-    def __init__(self, client: genai.Client, model: str = "gemini-flash-latest"):
+
+    def __init__(self, client: genai.Client, model: str = DEFAULT_MODEL):
         self.client = client
         self.model = model
-        
+
     def build(self, execution_plan: ExecutionPlan) -> dict:
-        """Execute the build phase.
-        
-        Args:
-            execution_plan: The plan created by the planner
-            
-        Returns:
-            Dict with execution results
-        """
+        """Execute the build phase."""
         print(f"\n{'='*80}")
         print("BUILD PHASE: Executing the plan...")
         print(f"{'='*80}\n")
-        
+
         # Read the master plan (higher order prompt!)
         with open("plan.md", "r") as f:
             master_plan = f.read()
-        
+
         # System instruction for the builder
         system_instruction = """You are a precise builder agent. Your job is to execute 
 the master plan exactly as specified, without deviation.
@@ -371,16 +470,15 @@ Execute with discipline and precision."""
             "success": True,
             "errors": []
         }
-        
+
         for step in execution_plan.steps:
             print(f"Executing Step {step.step_number}: {step.description}")
-            
+
             try:
-                # In production, this would actually modify files
-                # For demo, we'll simulate
-                response = self.client.models.generate_content(
-                    model=self.model,
-                    contents=f"""Execute this step from the master plan:
+                step_output = _run_tool_loop(
+                    self.client,
+                    self.model,
+                    f"""Execute this step from the master plan:
 
 {step.description}
 
@@ -388,17 +486,16 @@ Files to modify: {', '.join(step.files_involved)}
 Rationale: {step.rationale}
 
 Use the read_file tool to examine current code, then describe the exact changes needed.""",
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        tools=[read_file],
-                        temperature=0.1,  # Very low temperature for precise execution
-                    )
+                    system_instruction=system_instruction,
+                    tools=[_READ_FILE_SCHEMA],
+                    tool_map={"read_file": read_file},
+                    temperature=0.1,
                 )
-                
+
                 results["steps_executed"].append({
                     "step": step.step_number,
                     "description": step.description,
-                    "output": response.text
+                    "output": step_output
                 })
                 
                 results["files_modified"].extend(step.files_involved)
@@ -449,9 +546,9 @@ class ScoutPlanBuildOrchestrator:
         self.client = genai.Client(api_key=api_key)
         
         # Initialize specialized agents
-        self.scout = ScoutAgent(self.client, model="gemini-3.1-flash-lite")
-        self.planner = PlannerAgent(self.client, model="gemini-3.1-pro-preview")
-        self.builder = BuilderAgent(self.client, model="gemini-3.5-flash")
+        self.scout = ScoutAgent(self.client, model=LITE_MODEL)
+        self.planner = PlannerAgent(self.client, model=COMPLEX_MODEL)
+        self.builder = BuilderAgent(self.client, model=DEFAULT_MODEL)
         
     def execute(
         self, 

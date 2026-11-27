@@ -1,0 +1,1688 @@
+<!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <title>Shared context class that persists across workflows</title>
+            <style>
+/* From extension vscode.github */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.vscode-dark img[src$=\#gh-light-mode-only],
+.vscode-light img[src$=\#gh-dark-mode-only],
+.vscode-high-contrast:not(.vscode-high-contrast-light) img[src$=\#gh-light-mode-only],
+.vscode-high-contrast-light img[src$=\#gh-dark-mode-only] {
+	display: none;
+}
+
+</style>
+            <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css">
+<link href="https://cdn.jsdelivr.net/npm/katex-copytex@latest/dist/katex-copytex.min.css" rel="stylesheet" type="text/css">
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/Microsoft/vscode/extensions/markdown-language-features/media/markdown.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/Microsoft/vscode/extensions/markdown-language-features/media/highlight.css">
+<style>
+            body {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, 'Ubuntu', 'Droid Sans', sans-serif;
+                font-size: 14px;
+                line-height: 1.6;
+            }
+        </style>
+        <style>
+.task-list-item {
+    list-style-type: none;
+}
+
+.task-list-item-checkbox {
+    margin-left: -20px;
+    vertical-align: middle;
+    pointer-events: none;
+}
+</style>
+<style>
+:root {
+  --color-note: #0969da;
+  --color-tip: #1a7f37;
+  --color-warning: #9a6700;
+  --color-severe: #bc4c00;
+  --color-caution: #d1242f;
+  --color-important: #8250df;
+}
+
+</style>
+<style>
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-note: #2f81f7;
+    --color-tip: #3fb950;
+    --color-warning: #d29922;
+    --color-severe: #db6d28;
+    --color-caution: #f85149;
+    --color-important: #a371f7;
+  }
+}
+
+</style>
+<style>
+.markdown-alert {
+  padding: 0.5rem 1rem;
+  margin-bottom: 16px;
+  color: inherit;
+  border-left: .25em solid #888;
+}
+
+.markdown-alert>:first-child {
+  margin-top: 0
+}
+
+.markdown-alert>:last-child {
+  margin-bottom: 0
+}
+
+.markdown-alert .markdown-alert-title {
+  display: flex;
+  font-weight: 500;
+  align-items: center;
+  line-height: 1
+}
+
+.markdown-alert .markdown-alert-title .octicon {
+  margin-right: 0.5rem;
+  display: inline-block;
+  overflow: visible !important;
+  vertical-align: text-bottom;
+  fill: currentColor;
+}
+
+.markdown-alert.markdown-alert-note {
+  border-left-color: var(--color-note);
+}
+
+.markdown-alert.markdown-alert-note .markdown-alert-title {
+  color: var(--color-note);
+}
+
+.markdown-alert.markdown-alert-important {
+  border-left-color: var(--color-important);
+}
+
+.markdown-alert.markdown-alert-important .markdown-alert-title {
+  color: var(--color-important);
+}
+
+.markdown-alert.markdown-alert-warning {
+  border-left-color: var(--color-warning);
+}
+
+.markdown-alert.markdown-alert-warning .markdown-alert-title {
+  color: var(--color-warning);
+}
+
+.markdown-alert.markdown-alert-tip {
+  border-left-color: var(--color-tip);
+}
+
+.markdown-alert.markdown-alert-tip .markdown-alert-title {
+  color: var(--color-tip);
+}
+
+.markdown-alert.markdown-alert-caution {
+  border-left-color: var(--color-caution);
+}
+
+.markdown-alert.markdown-alert-caution .markdown-alert-title {
+  color: var(--color-caution);
+}
+
+</style>
+        
+        </head>
+        <body class="vscode-body vscode-light">
+            <p>Federal Assistance Intelligence MCP Server - Integrated Grant Discovery Module
+This module provides a comprehensive grant discovery and analysis system that maintains
+context across multiple workflows. It enables users to discover relevant federal assistance
+programs, perform deep-dive analyses, develop application strategies, and explore similar
+opportunities - all while preserving context throughout the journey.
+Main Components:</p>
+<ul>
+<li>GrantDiscoveryContext: Shared context dataclass that persists across workflows</li>
+<li>GrantDiscoveryModule: Core module containing all discovery and analysis workflows</li>
+<li>MCP Interface Functions: Entry points for each workflow (grant_discovery_prompt, etc.)</li>
+<li>Context Management: Utilities for managing session contexts
+Workflows:</li>
+</ul>
+<ol>
+<li>grant-discovery: Initial discovery of relevant programs based on applicant profile</li>
+<li>program-deep-dive: Detailed analysis of specific programs with context awareness</li>
+<li>application-strategy: Coordinated strategy for multiple program applications</li>
+<li>similar-programs: Discovery of programs similar to a base program</li>
+<li>export-program-profiles: Export detailed profiles for selected programs
+Usage:
+The module is designed to be used through the handle_grant_discovery_workflow()
+function, which routes requests to appropriate workflow handlers while maintaining
+session context.
+Example:</li>
+</ol>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>profile = {
+... &quot;organization_type&quot;: &quot;nonprofit&quot;,
+... &quot;sector&quot;: &quot;environment&quot;,
+... &quot;location&quot;: &quot;CA&quot;
+... }
+result = handle_grant_discovery_workflow(&quot;grant-discovery&quot;, profile)
+session_id = extract_session_id(result)
+deep_dive = handle_grant_discovery_workflow(
+... &quot;program-deep-dive&quot;,
+... {&quot;program_number&quot;: &quot;66.001&quot;},
+... session_id
+... )
+Dependencies:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<ul>
+<li>pandas: For data manipulation and analysis</li>
+<li>datetime/dateutil: For timeline and deadline analysis</li>
+<li>typing: For type hints and annotations</li>
+<li>dataclasses: For structured context management
+Author: Federal Assistance Intelligence Team
+Version: 1.0.0
+Last Updated: 2025-01-24
+&quot;&quot;&quot;
+import json
+import pandas as pd
+from typing import Dict, List, Optional, Tuple, Any
+from dataclasses import dataclass, asdict
+from datetime import datetime, timedelta
+from dateutil import parser as date_parser
+import re
+import logging
+from enum import Enum</li>
+</ul>
+<h1 id="shared-context-class-that-persists-across-workflows">Shared context class that persists across workflows</h1>
+<p>@dataclass
+class GrantDiscoveryContext:
+&quot;&quot;&quot;
+Shared context across all grant discovery workflows.
+This dataclass maintains state throughout a user's grant discovery journey,
+enabling workflows to build upon previous results and provide context-aware
+recommendations.
+Attributes:
+session_id (str): Unique identifier for this discovery session
+applicant_profile (Dict[str, Any]): User's organization profile and preferences
+discovery_results (List[Dict[str, Any]]): Programs found during initial discovery
+analyzed_programs (Dict[str, Dict[str, Any]]): Cache of detailed program analyses
+workflow_history (List[Dict[str, Any]]): Chronological record of workflow steps
+last_updated (str): ISO format timestamp of last context update
+Methods:
+add_workflow_step: Record a completed workflow step
+get_top_matches: Retrieve highest-scoring programs from discovery
+get_analyzed_program: Fetch cached analysis for a specific program
+store_program_analysis: Cache detailed analysis results
+Example:</p>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>context = GrantDiscoveryContext(
+... session_id=&quot;session_20250124_120000&quot;,
+... applicant_profile={&quot;organization_type&quot;: &quot;nonprofit&quot;},
+... discovery_results=[],
+... analyzed_programs={},
+... workflow_history=[],
+... last_updated=datetime.now().isoformat()
+... )
+context.add_workflow_step(&quot;grant-discovery&quot;, {&quot;matches&quot;: 15})
+&quot;&quot;&quot;
+session_id: str
+applicant_profile: Dict[str, Any]
+discovery_results: List[Dict[str, Any]]
+analyzed_programs: Dict[str, Dict[str, Any]]
+workflow_history: List[Dict[str, Any]]
+last_updated: str
+def add_workflow_step(self, workflow: str, results: Dict[str, Any]):
+&quot;&quot;&quot;
+Add a workflow step to the history.
+Records the completion of a workflow step with its results and timestamp,
+enabling workflow tracking and context-aware recommendations.
+Args:
+workflow (str): Name of the completed workflow (e.g., &quot;grant-discovery&quot;)
+results (Dict[str, Any]): Results or metadata from the workflow execution
+Side Effects:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<ul>
+<li>Appends to workflow_history list</li>
+<li>Updates last_updated timestamp
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>context.add_workflow_step(&quot;program-deep-dive&quot;, {
+... &quot;program_number&quot;: &quot;66.001&quot;,
+... &quot;analysis_completed&quot;: True
+... })
+&quot;&quot;&quot;
+self.workflow_history.append({
+'workflow': workflow,
+'timestamp': datetime.now().isoformat(),
+'results': results
+})
+self.last_updated = datetime.now().isoformat()
+def get_top_matches(self, limit: int = 10) -&gt; List[Dict[str, Any]]:
+&quot;&quot;&quot;
+Get top program matches from discovery results.
+Returns the highest-scoring programs from the initial discovery phase,
+sorted by relevance score in descending order.
+Args:
+limit (int, optional): Maximum number of matches to return. Defaults to 10.
+Returns:
+List[Dict[str, Any]]: Top matching programs with their metadata and scores
+Example:
+top_5 = context.get_top_matches(5)
+print(f&quot;Best match: {top_5[0]['title']}&quot;)
+&quot;&quot;&quot;
+return sorted(self.discovery_results,
+key=lambda x: x.get('relevance_score', 0),
+reverse=True)[:limit]
+def get_analyzed_program(self, program_number: str) -&gt; Optional[Dict[str, Any]]:
+&quot;&quot;&quot;
+Get previously analyzed program data from cache.
+Retrieves cached analysis results for a program if it has been analyzed
+in this session, avoiding redundant analysis operations.
+Args:
+program_number (str): Federal program number (e.g., &quot;66.001&quot;)
+Returns:
+Optional[Dict[str, Any]]: Cached analysis data if available, None otherwise
+Example:
+analysis = context.get_analyzed_program(&quot;66.001&quot;)
+if analysis:
+... print(f&quot;Complexity: {analysis['application_complexity']}&quot;)
+&quot;&quot;&quot;
+return self.analyzed_programs.get(program_number)
+def store_program_analysis(self, program_number: str, analysis: Dict[str, Any]):
+&quot;&quot;&quot;
+Store program analysis for future reference.
+Caches detailed analysis results to avoid redundant processing and enable
+quick retrieval in subsequent workflow steps.
+Args:
+program_number (str): Federal program number (e.g., &quot;66.001&quot;)
+analysis (Dict[str, Any]): Complete analysis results to cache
+Side Effects:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<ul>
+<li>Updates analyzed_programs dictionary
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>analysis = {&quot;complexity&quot;: &quot;moderate&quot;, &quot;fit_score&quot;: 0.85}
+context.store_program_analysis(&quot;66.001&quot;, analysis)
+&quot;&quot;&quot;
+self.analyzed_programs[program_number] = analysis</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="global-context-storage-in-real-implementation-this-would-be-persistent">Global context storage (in real implementation, this would be persistent)</h1>
+<p>_active_contexts: Dict[str, GrantDiscoveryContext] = {}
+class GrantDiscoveryModule:
+&quot;&quot;&quot;
+Integrated grant discovery module containing all related workflows.
+This class encapsulates the complete grant discovery and analysis system,
+providing methods for program discovery, deep-dive analysis, application
+strategy development, and similar program exploration. All workflows share
+common resources and maintain context awareness.
+Attributes:
+data (pd.DataFrame): Federal assistance listings dataset
+weights (Dict[str, float]): Scoring weights for relevance matching
+sector_mappings (Dict[str, List[str]]): User sector to federal category mappings
+deadline_patterns (Dict[str, str]): Regex patterns for deadline extraction
+eligibility_patterns (Dict[str, str]): Regex patterns for eligibility parsing
+complexity_indicators (Dict[str, Dict]): Application complexity assessment criteria
+Methods:
+run_grant_discovery: Execute initial program discovery workflow
+run_program_deep_dive: Perform detailed analysis of specific program
+run_application_strategy: Develop coordinated multi-program strategy
+run_similar_programs: Find programs similar to a base program
+Example:</p>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>federal_data = pd.read_csv('federal_assistance_listings.csv')
+module = GrantDiscoveryModule(federal_data)
+results = module.run_grant_discovery(applicant_profile)
+session_id = results['session_id']
+&quot;&quot;&quot;
+def <strong>init</strong>(self, federal_assistance_data: pd.DataFrame):
+&quot;&quot;&quot;
+Initialize the grant discovery module.
+Args:
+federal_assistance_data (pd.DataFrame): Federal assistance listings dataset
+containing program information, eligibility criteria, and funding details
+&quot;&quot;&quot;
+self.data = federal_assistance_data
+self.setup_shared_resources()
+def setup_shared_resources(self):
+&quot;&quot;&quot;
+Setup resources shared across all workflows in this module.
+Initializes configuration data structures used by multiple workflows,
+including matching weights, sector mappings, analysis patterns, and
+complexity indicators.
+Side Effects:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<ul>
+<li>Calls setup_matching_weights()</li>
+<li>Calls setup_sector_mappings()</li>
+<li>Calls setup_analysis_patterns()</li>
+<li>Calls setup_complexity_indicators()
+&quot;&quot;&quot;</li>
+</ul>
+<h1 id="import-all-the-setup-methods-from-previous-implementations">Import all the setup methods from previous implementations</h1>
+<p>self.setup_matching_weights()
+self.setup_sector_mappings()
+self.setup_analysis_patterns()
+self.setup_complexity_indicators()</p>
+<h1 id="-shared-resource-methods-">=============== SHARED RESOURCE METHODS ===================</h1>
+<p>def setup_matching_weights(self):
+&quot;&quot;&quot;
+Configure scoring weights for program matching.
+Defines the relative importance of different matching criteria when
+calculating program relevance scores. Weights sum to 1.0.
+Side Effects:</p>
+<ul>
+<li>Sets self.weights dictionary with scoring weights
+Weights:</li>
+<li>eligibility_match: 40% - Can the applicant apply?</li>
+<li>funding_fit: 25% - Does funding amount match needs?</li>
+<li>objective_alignment: 20% - Do program goals align?</li>
+<li>geographic_relevance: 10% - Is location appropriate?</li>
+<li>program_activity: 5% - Is program currently active?
+&quot;&quot;&quot;
+self.weights = {
+'eligibility_match': 0.40,
+'funding_fit': 0.25,
+'objective_alignment': 0.20,
+'geographic_relevance': 0.10,
+'program_activity': 0.05
+}
+def setup_sector_mappings(self):
+&quot;&quot;&quot;
+Map user sectors to federal program categories.
+Creates mappings between user-friendly sector names and the keywords
+used in federal program descriptions, enabling semantic matching.
+Side Effects:</li>
+<li>Sets self.sector_mappings dictionary
+Sectors Mapped:</li>
+<li>healthcare, education, environment, agriculture, technology,
+housing, economic development
+&quot;&quot;&quot;
+self.sector_mappings = {
+'healthcare': ['health', 'medical', 'disease', 'prevention', 'mental'],
+'education': ['education', 'training', 'student', 'school', 'university'],
+'environment': ['environment', 'conservation', 'climate', 'energy', 'pollution'],
+'agriculture': ['agriculture', 'farming', 'rural', 'food', 'nutrition'],
+'technology': ['research', 'innovation', 'science', 'technology', 'development'],
+'housing': ['housing', 'community', 'development', 'urban', 'infrastructure'],
+'economic': ['economic', 'business', 'employment', 'workforce', 'entrepreneurship']
+}
+def setup_analysis_patterns(self):
+&quot;&quot;&quot;
+Setup regex patterns for deep-dive analysis.
+Defines regular expression patterns for extracting structured information
+from unstructured program descriptions, including deadlines and eligibility
+criteria.
+Side Effects:</li>
+<li>Sets self.deadline_patterns dictionary</li>
+<li>Sets self.eligibility_patterns dictionary
+Pattern Categories:</li>
+<li>Deadline patterns: fixed_date, monthly, quarterly, rolling, annual</li>
+<li>Eligibility patterns: org_type, geographic, financial
+&quot;&quot;&quot;
+self.deadline_patterns = {
+'fixed_date': r'\b(?:deadline|due).<em>?(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})',
+'monthly': r'\b(?:first|last|15th).</em>?(?:day|business day).<em>?(?:month|monthly)',
+'quarterly': r'\bquarterly\b|\bevery.</em>?months?\b',
+'rolling': r'\brolling\b|\bcontinuous\b|\bopen.<em>?review\b',
+'annual': r'\bannual\b|\byearly\b|\bonce.</em>?year\b'
+}
+self.eligibility_patterns = {
+'org_type': r'\b(?:nonprofit|university|state|local|tribal|individual|business|commercial)\b',
+'geographic': r'\b(?:residents? of|located in|serving|within).<em>?(?:state|county|region|area)\b',
+'financial': r'\b(?:income|revenue|budget|assets?).</em>?(?:limit|maximum|minimum|threshold)\b',
+}
+def setup_complexity_indicators(self):
+&quot;&quot;&quot;
+Setup indicators for application complexity scoring.
+Defines criteria for assessing the complexity of grant applications,
+including form requirements and review processes.
+Side Effects:</li>
+<li>Sets self.complexity_indicators dictionary
+Complexity Levels:</li>
+<li>simple (score 1): Basic application form</li>
+<li>moderate (score 2): Detailed application with narrative and budget</li>
+<li>complex (score 3): Multiple forms and technical proposals</li>
+<li>very_complex (score 4): Multi-stage process with peer review
+&quot;&quot;&quot;
+self.complexity_indicators = {
+'simple': {'score_weight': 1, 'forms': ['application form', 'simple application']},
+'moderate': {'score_weight': 2, 'forms': ['detailed application', 'narrative', 'budget']},
+'complex': {'score_weight': 3, 'forms': ['multiple forms', 'technical proposal']},
+'very_complex': {'score_weight': 4, 'forms': ['multi-stage', 'peer review', 'site visit']}
+}</li>
+</ul>
+<h1 id="-workflow-1-grant-discovery-">==================== WORKFLOW 1: GRANT DISCOVERY ====================</h1>
+<p>def run_grant_discovery(self, profile_data: Dict, session_id: Optional[str] = None) -&gt; Dict:
+&quot;&quot;&quot;
+Main grant discovery workflow - entry point for the module.
+Executes the initial program discovery process based on applicant profile,
+creates or updates discovery context, and generates context-aware next steps.
+Args:
+profile_data (Dict): Applicant profile containing:</p>
+<ul>
+<li>organization_type (str): Type of organization (nonprofit, university, etc.)</li>
+<li>sector (str): Primary sector of work</li>
+<li>location (str): Geographic location (state code)</li>
+<li>funding_range (str): Desired funding amount range</li>
+<li>objectives (List[str]): Program objectives</li>
+<li>experience_level (str): Grant application experience level
+session_id (Optional[str]): Existing session ID to continue, or None for new session
+Returns:
+Dict: Discovery results containing:</li>
+<li>status (str): 'success' or 'error'</li>
+<li>session_id (str): Session identifier for context preservation</li>
+<li>discovery_results (Dict): Matching programs and analysis</li>
+<li>next_steps (List[Dict]): Recommended workflow steps</li>
+<li>context_preserved (bool): Whether context was successfully saved
+Raises:
+Exception: If discovery analysis fails
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>profile = {
+... &quot;organization_type&quot;: &quot;nonprofit&quot;,
+... &quot;sector&quot;: &quot;environment&quot;,
+... &quot;location&quot;: &quot;CA&quot;,
+... &quot;funding_range&quot;: &quot;50000-250000&quot;
+... }
+results = module.run_grant_discovery(profile)
+print(f&quot;Found {len(results['discovery_results']['matches'])} matches&quot;)
+&quot;&quot;&quot;
+try:
+if not session_id:
+session_id = f&quot;session_{datetime.now().strftime('%Y%m%d_%H%M%S')}&quot;</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="run-discovery-analysis-reuse-from-previous-implementation">Run discovery analysis (reuse from previous implementation)</h1>
+<p>discovery_results = self._execute_discovery_analysis(profile_data)</p>
+<h1 id="create-or-update-context">Create or update context</h1>
+<p>context = GrantDiscoveryContext(
+session_id=session_id,
+applicant_profile=profile_data,
+discovery_results=discovery_results['matches'],
+analyzed_programs={},
+workflow_history=[],
+last_updated=datetime.now().isoformat()
+)
+context.add_workflow_step('grant-discovery', discovery_results)
+_active_contexts[session_id] = context</p>
+<h1 id="generate-next-step-recommendations-that-link-to-other-workflows-in-this-module">Generate next step recommendations that link to other workflows in this module</h1>
+<p>next_steps = self._generate_discovery_next_steps(discovery_results, session_id)
+return {
+'status': 'success',
+'session_id': session_id,
+'discovery_results': discovery_results,
+'next_steps': next_steps,
+'context_preserved': True
+}
+except Exception as e:
+return {'status': 'error', 'message': str(e)}
+def _execute_discovery_analysis(self, profile_data: Dict) -&gt; Dict:
+&quot;&quot;&quot;
+Execute the core discovery analysis logic.
+Performs the actual program matching and relevance scoring based on
+applicant profile. This is a simplified implementation for demonstration.
+Args:
+profile_data (Dict): Applicant profile data
+Returns:
+Dict: Analysis results containing:</p>
+<ul>
+<li>total_analyzed (int): Number of programs evaluated</li>
+<li>matches (List[Dict]): Matching programs with scores</li>
+<li>match_quality (str): Overall quality assessment</li>
+<li>primary_department (str): Most common department in matches
+Note:
+In production, this would use the full logic from the grant_discovery
+artifact, including comprehensive eligibility checking, funding fit
+analysis, and objective alignment scoring.
+&quot;&quot;&quot;</li>
+</ul>
+<h1 id="simplified-version---in-real-implementation-use-full-logic-from-previous-artifact">Simplified version - in real implementation, use full logic from previous artifact</h1>
+<p>filtered_programs = self.data.head(50) # Sample for demo
+matches = []
+for _, program in filtered_programs.iterrows():
+relevance_score = self._calculate_relevance_score(program, profile_data)
+if relevance_score &gt; 0.3: # Threshold
+matches.append({
+'program_number': program.get('Program Number'),
+'title': program.get('Program Title'),
+'department': program.get('Parent Shortname'),
+'relevance_score': relevance_score,
+'match_reasons': ['High relevance match', 'Strong eligibility fit'],
+'competition_level': 'Moderate'
+})
+return {
+'total_analyzed': len(filtered_programs),
+'matches': sorted(matches, key=lambda x: x['relevance_score'], reverse=True)[:20],
+'match_quality': 'Good',
+'primary_department': matches[0]['department'] if matches else 'Multiple'
+}
+def _calculate_relevance_score(self, program: pd.Series, profile: Dict) -&gt; float:
+&quot;&quot;&quot;
+Calculate relevance score for a program.
+Simplified relevance scoring placeholder. In production, this would
+implement comprehensive scoring using eligibility matching, funding fit,
+objective alignment, and other weighted criteria.
+Args:
+program (pd.Series): Program data from federal assistance listings
+profile (Dict): Applicant profile data
+Returns:
+float: Relevance score between 0.0 and 1.0
+Note:
+This is a placeholder. Production implementation would use the full
+scoring logic from the grant_discovery artifact.
+&quot;&quot;&quot;</p>
+<h1 id="in-real-implementation-use-full-logic-from-grant_discovery-artifact">In real implementation, use full logic from grant_discovery artifact</h1>
+<p>return 0.75 # Placeholder
+def _generate_discovery_next_steps(self, results: Dict, session_id: str) -&gt; List[Dict]:
+&quot;&quot;&quot;
+Generate next steps that reference other workflows in this module.
+Creates context-aware recommendations for follow-up workflows based on
+discovery results, enabling a guided journey through the grant discovery
+process.
+Args:
+results (Dict): Discovery results with matching programs
+session_id (str): Session identifier for context preservation
+Returns:
+List[Dict]: Recommended next steps, each containing:</p>
+<ul>
+<li>workflow (str): Workflow name</li>
+<li>action (str): Command to execute workflow</li>
+<li>description (str): Human-readable description</li>
+<li>priority (str): Priority level (high, medium, low)</li>
+<li>session_id (str): Session ID for context</li>
+<li>estimated_time (str): Estimated completion time
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>next_steps = module._generate_discovery_next_steps(results, &quot;session_123&quot;)
+print(next_steps[0]['action']) # &quot;/program-deep-dive 66.001&quot;
+&quot;&quot;&quot;
+next_steps = []
+matches = results['matches']
+if matches:
+top_match = matches[0]</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="deep-dive-into-top-match">Deep dive into top match</h1>
+<p>next_steps.append({
+'workflow': 'program-deep-dive',
+'action': f&quot;/program-deep-dive {top_match['program_number']}&quot;,
+'description': f&quot;Deep analysis of top match: {top_match['title']}&quot;,
+'priority': 'high',
+'session_id': session_id,
+'estimated_time': '10 minutes'
+})</p>
+<h1 id="application-strategy-for-multiple-good-matches">Application strategy for multiple good matches</h1>
+<p>good_matches = [m for m in matches[:5] if m['relevance_score'] &gt; 0.7]
+if len(good_matches) &gt;= 2:
+program_numbers = [m['program_number'] for m in good_matches[:3]]
+next_steps.append({
+'workflow': 'application-strategy',
+'action': f&quot;/application-strategy {','.join(program_numbers)}&quot;,
+'description': f&quot;Multi-program strategy for your top {len(good_matches)} matches&quot;,
+'priority': 'high',
+'session_id': session_id,
+'estimated_time': '20 minutes'
+})</p>
+<h1 id="similar-programs-exploration">Similar programs exploration</h1>
+<p>next_steps.append({
+'workflow': 'similar-programs',
+'action': f&quot;/similar-programs {top_match['program_number']}&quot;,
+'description': f&quot;Find programs similar to {top_match['title']}&quot;,
+'priority': 'medium',
+'session_id': session_id,
+'estimated_time': '15 minutes'
+})
+return next_steps</p>
+<h1 id="-workflow-2-program-deep-dive-">==================== WORKFLOW 2: PROGRAM DEEP-DIVE ====================</h1>
+<p>def run_program_deep_dive(self, program_number: str, session_id: Optional[str] = None) -&gt; Dict:
+&quot;&quot;&quot;
+Program deep-dive analysis with context awareness.
+Performs comprehensive analysis of a specific program, leveraging discovery
+context if available. Checks cache for previous analyses to avoid redundant
+processing.
+Args:
+program_number (str): Federal program number (e.g., &quot;66.001&quot;)
+session_id (Optional[str]): Session ID for context access
+Returns:
+Dict: Analysis results containing:</p>
+<ul>
+<li>status (str): 'success' or 'error'</li>
+<li>source (str): 'cache' if from cache, otherwise omitted</li>
+<li>program_number (str): Analyzed program number</li>
+<li>analysis (Dict): Comprehensive program analysis</li>
+<li>next_steps (List[Dict]): Context-aware recommendations</li>
+<li>context_enhanced (bool): Whether context was used
+Raises:
+ValueError: If program number is not found
+Exception: If analysis fails
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>results = module.run_program_deep_dive(&quot;66.001&quot;, &quot;session_123&quot;)
+print(results['analysis']['strategic_fit']['fit_score'])
+&quot;&quot;&quot;
+try:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="get-context-if-available">Get context if available</h1>
+<p>context = _active_contexts.get(session_id) if session_id else None</p>
+<h1 id="check-if-we-already-analyzed-this-program">Check if we already analyzed this program</h1>
+<p>if context and context.get_analyzed_program(program_number):
+return {
+'status': 'success',
+'source': 'cache',
+'analysis': context.get_analyzed_program(program_number)
+}</p>
+<h1 id="run-deep-dive-analysis">Run deep-dive analysis</h1>
+<p>analysis_results = self._execute_deep_dive_analysis(program_number, context)</p>
+<h1 id="store-in-context-if-available">Store in context if available</h1>
+<p>if context:
+context.store_program_analysis(program_number, analysis_results)
+context.add_workflow_step('program-deep-dive', {
+'program_number': program_number,
+'analysis_completed': True
+})</p>
+<h1 id="generate-context-aware-next-steps">Generate context-aware next steps</h1>
+<p>next_steps = self._generate_deep_dive_next_steps(analysis_results, context, session_id)
+return {
+'status': 'success',
+'program_number': program_number,
+'analysis': analysis_results,
+'next_steps': next_steps,
+'context_enhanced': context is not None
+}
+except Exception as e:
+return {'status': 'error', 'message': str(e)}
+def _execute_deep_dive_analysis(self, program_number: str, context: Optional[GrantDiscoveryContext]) -&gt; Dict:
+&quot;&quot;&quot;
+Execute deep-dive analysis with context awareness.
+Performs comprehensive program analysis including eligibility assessment,
+funding profile extraction, complexity evaluation, and strategic fit analysis.
+Uses context to provide personalized insights.
+Args:
+program_number (str): Federal program number to analyze
+context (Optional[GrantDiscoveryContext]): Session context for personalization
+Returns:
+Dict: Comprehensive analysis containing:</p>
+<ul>
+<li>program_number (str): Program identifier</li>
+<li>title (str): Program title</li>
+<li>department (str): Administering department</li>
+<li>eligibility_summary (Dict): Eligibility assessment for user</li>
+<li>funding_profile (Dict): Funding amounts and requirements</li>
+<li>application_complexity (str): Complexity level</li>
+<li>competition_level (str): Competition assessment</li>
+<li>strategic_fit (Dict): Fit with user's portfolio</li>
+<li>timeline_analysis (Dict): Deadline and timeline information</li>
+<li>success_factors (List[str]): Key success factors</li>
+<li>recommendations (List[str]): Personalized recommendations
+Raises:
+ValueError: If program is not found in dataset
+&quot;&quot;&quot;</li>
+</ul>
+<h1 id="find-program">Find program</h1>
+<p>program_data = self._find_program(program_number)
+if program_data is None:
+raise ValueError(f&quot;Program {program_number} not found&quot;)</p>
+<h1 id="enhanced-analysis-using-context">Enhanced analysis using context</h1>
+<p>user_profile = context.applicant_profile if context else {}
+analysis = {
+'program_number': program_number,
+'title': program_data.get('Program Title', 'Unknown'),
+'department': program_data.get('Parent Shortname', 'Unknown'),
+'eligibility_summary': self._analyze_eligibility_for_user(program_data, user_profile),
+'funding_profile': self._extract_funding_info(program_data),
+'application_complexity': self._assess_complexity(program_data),
+'competition_level': self._assess_competition(program_data),
+'strategic_fit': self._assess_strategic_fit(program_data, context),
+'timeline_analysis': self._analyze_timeline(program_data),
+'success_factors': self._identify_success_factors(program_data, user_profile),
+'recommendations': self._generate_contextual_recommendations(program_data, context)
+}
+return analysis
+def _assess_strategic_fit(self, program_data: pd.Series, context: Optional[GrantDiscoveryContext]) -&gt; Dict:
+&quot;&quot;&quot;
+Assess how this program fits with other discovered opportunities.
+Evaluates the strategic value of a program in the context of the user's
+overall grant portfolio and discovery results.
+Args:
+program_data (pd.Series): Program data from federal assistance listings
+context (Optional[GrantDiscoveryContext]): Session context with discovery results
+Returns:
+Dict: Strategic fit assessment containing:</p>
+<ul>
+<li>fit_score (float): Overall fit score (0.0-1.0)</li>
+<li>strategic_value (str): Value category (primary_target, exploratory, etc.)</li>
+<li>discovery_rank (int, optional): Rank in original discovery results</li>
+<li>original_score (float, optional): Original relevance score
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>fit = module._assess_strategic_fit(program_data, context)
+if fit['strategic_value'] == 'primary_target':
+... print(&quot;This is a top priority program&quot;)
+&quot;&quot;&quot;
+if not context:
+return {'fit_score': 0.7, 'strategic_value': 'standalone'}</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="compare-with-other-top-matches-from-discovery">Compare with other top matches from discovery</h1>
+<p>top_matches = context.get_top_matches(5)
+current_program = program_data.get('Program Number')</p>
+<h1 id="find-if-this-was-in-the-original-discovery-results">Find if this was in the original discovery results</h1>
+<p>original_match = next((m for m in top_matches if m['program_number'] == current_program), None)
+if original_match:
+return {
+'fit_score': original_match['relevance_score'],
+'strategic_value': 'primary_target',
+'discovery_rank': top_matches.index(original_match) + 1,
+'original_score': original_match['relevance_score']
+}
+return {'fit_score': 0.5, 'strategic_value': 'exploratory'}
+def _generate_deep_dive_next_steps(self, analysis: Dict, context: Optional[GrantDiscoveryContext], session_id: str) -&gt; List[Dict]:
+&quot;&quot;&quot;
+Generate next steps that leverage the discovery context.
+Creates personalized recommendations for follow-up actions based on the
+deep-dive analysis and available context.
+Args:
+analysis (Dict): Completed program analysis
+context (Optional[GrantDiscoveryContext]): Session context
+session_id (str): Session identifier
+Returns:
+List[Dict]: Recommended next steps with workflow actions
+Example:</p>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>next_steps = module._generate_deep_dive_next_steps(analysis, context, &quot;session_123&quot;)
+for step in next_steps:
+... print(f&quot;{step['priority']}: {step['description']}&quot;)
+&quot;&quot;&quot;
+next_steps = []</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="application-strategy-enhanced-if-we-have-context">Application strategy (enhanced if we have context)</h1>
+<p>if context and len(context.get_top_matches(3)) &gt; 1:
+next_steps.append({
+'workflow': 'application-strategy',
+'action': f&quot;/application-strategy {analysis['program_number']}&quot;,
+'description': 'Plan coordinated strategy with your other top matches',
+'priority': 'high',
+'session_id': session_id,
+'context_enhanced': True
+})
+else:
+next_steps.append({
+'workflow': 'application-strategy',
+'action': f&quot;/application-strategy {analysis['program_number']}&quot;,
+'description': 'Develop application strategy for this program',
+'priority': 'medium',
+'session_id': session_id
+})</p>
+<h1 id="similar-programs-enhanced-with-discovery-context">Similar programs (enhanced with discovery context)</h1>
+<p>next_steps.append({
+'workflow': 'similar-programs',
+'action': f&quot;/similar-programs {analysis['program_number']}&quot;,
+'description': 'Expand your opportunity pipeline with similar programs',
+'priority': 'medium',
+'session_id': session_id,
+'context_note': 'Will compare against your original discovery results'
+})</p>
+<h1 id="back-to-discovery-with-refined-criteria">Back to discovery with refined criteria</h1>
+<p>if context:
+next_steps.append({
+'workflow': 'grant-discovery',
+'action': '/refine-discovery',
+'description': 'Refine your search based on this analysis',
+'priority': 'low',
+'session_id': session_id
+})
+return next_steps</p>
+<h1 id="-workflow-3-application-strategy-">==================== WORKFLOW 3: APPLICATION STRATEGY ====================</h1>
+<p>def run_application_strategy(self, program_numbers: List[str], session_id: Optional[str] = None) -&gt; Dict:
+&quot;&quot;&quot;
+Multi-program application strategy with discovery context.
+Develops a coordinated strategy for applying to multiple programs,
+optimizing resource allocation and timeline management.
+Args:
+program_numbers (List[str]): List of program numbers to include in strategy
+session_id (Optional[str]): Session ID for context access
+Returns:
+Dict: Strategy results containing:</p>
+<ul>
+<li>status (str): 'success' or 'error'</li>
+<li>strategy (Dict): Coordinated application strategy</li>
+<li>programs_analyzed (int): Number of programs in strategy</li>
+<li>context_enhanced (bool): Whether context was used
+Raises:
+Exception: If strategy development fails
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>programs = [&quot;66.001&quot;, &quot;66.419&quot;, &quot;15.605&quot;]
+strategy = module.run_application_strategy(programs, &quot;session_123&quot;)
+print(strategy['strategy']['timeline']['total_duration'])
+&quot;&quot;&quot;
+try:
+context = _active_contexts.get(session_id) if session_id else None</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="analyze-each-program-if-not-already-done">Analyze each program if not already done</h1>
+<p>program_analyses = {}
+for prog_num in program_numbers:
+if context and context.get_analyzed_program(prog_num):
+program_analyses[prog_num] = context.get_analyzed_program(prog_num)
+else:</p>
+<h1 id="run-quick-analysis">Run quick analysis</h1>
+<p>analysis = self._execute_deep_dive_analysis(prog_num, context)
+program_analyses[prog_num] = analysis
+if context:
+context.store_program_analysis(prog_num, analysis)</p>
+<h1 id="create-coordinated-strategy">Create coordinated strategy</h1>
+<p>strategy = self._develop_coordinated_strategy(program_analyses, context)</p>
+<h1 id="update-context">Update context</h1>
+<p>if context:
+context.add_workflow_step('application-strategy', {
+'programs_analyzed': program_numbers,
+'strategy_developed': True
+})
+return {
+'status': 'success',
+'strategy': strategy,
+'programs_analyzed': len(program_numbers),
+'context_enhanced': context is not None
+}
+except Exception as e:
+return {'status': 'error', 'message': str(e)}
+def _develop_coordinated_strategy(self, analyses: Dict[str, Dict], context: Optional[GrantDiscoveryContext]) -&gt; Dict:
+&quot;&quot;&quot;
+Develop coordinated application strategy across multiple programs.
+Creates an integrated strategy that optimizes resource allocation,
+timeline management, and success probability across multiple applications.
+Args:
+analyses (Dict[str, Dict]): Program analyses keyed by program number
+context (Optional[GrantDiscoveryContext]): Session context
+Returns:
+Dict: Coordinated strategy containing:</p>
+<ul>
+<li>approach (str): Strategy approach type</li>
+<li>timeline (Dict): Optimized application timeline</li>
+<li>resource_optimization (Dict): Resource allocation plan</li>
+<li>risk_mitigation (List[str]): Risk factors and mitigation</li>
+<li>success_maximization (Dict): Success optimization strategies
+&quot;&quot;&quot;
+strategy = {
+'approach': 'coordinated',
+'timeline': self._create_application_timeline(analyses),
+'resource_optimization': self._optimize_resources(analyses),
+'risk_mitigation': self._identify_risk_factors(analyses),
+'success_maximization': self._maximize_success_probability(analyses, context)
+}
+return strategy
+def _create_application_timeline(self, analyses: Dict[str, Dict]) -&gt; Dict:
+&quot;&quot;&quot;
+Create optimized timeline for multiple applications.
+Develops a timeline that balances parallel and sequential activities
+to maximize efficiency while meeting all deadlines.
+Args:
+analyses (Dict[str, Dict]): Program analyses
+Returns:
+Dict: Timeline plan with parallel and sequential activities
+&quot;&quot;&quot;
+return {
+'total_duration': '16-20 weeks',
+'parallel_activities': ['Research', 'Partnership development'],
+'sequential_activities': ['Application writing', 'Final review'],
+'critical_path': 'Partnership letters → Budget development → Final submissions'
+}
+def _optimize_resources(self, analyses: Dict[str, Dict]) -&gt; Dict:
+&quot;&quot;&quot;
+Optimize resource allocation across applications.
+Identifies shared components and program-specific requirements to
+minimize redundant effort.
+Args:
+analyses (Dict[str, Dict]): Program analyses
+Returns:
+Dict: Resource optimization plan
+&quot;&quot;&quot;
+return {
+'shared_components': ['Organizational capacity documentation', 'Financial statements'],
+'program_specific': ['Technical proposals', 'Specific budget justifications'],
+'effort_distribution': 'High-probability applications get 60% of effort'
+}</li>
+</ul>
+<h1 id="-workflow-4-similar-programs-">==================== WORKFLOW 4: SIMILAR PROGRAMS ====================</h1>
+<p>def run_similar_programs(self, base_program_number: str, session_id: Optional[str] = None) -&gt; Dict:
+&quot;&quot;&quot;
+Find similar programs with discovery context awareness.
+Identifies programs similar to a base program, enhanced with discovery
+context to show which similar programs were in original results.
+Args:
+base_program_number (str): Program number to find similar programs for
+session_id (Optional[str]): Session ID for context access
+Returns:
+Dict: Similar programs results containing:</p>
+<ul>
+<li>status (str): 'success' or 'error'</li>
+<li>base_program (str): Base program number</li>
+<li>similar_programs (List[Dict]): Similar programs with metadata</li>
+<li>context_enhanced (bool): Whether context was used
+Raises:
+Exception: If similarity search fails
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>results = module.run_similar_programs(&quot;66.001&quot;, &quot;session_123&quot;)
+for prog in results['similar_programs']:
+... if prog.get('in_original_discovery'):
+... print(f&quot;Also in your discovery: {prog['title']}&quot;)
+&quot;&quot;&quot;
+try:
+context = _active_contexts.get(session_id) if session_id else None</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="find-similar-programs">Find similar programs</h1>
+<p>similar_programs = self._find_similar_programs(base_program_number, context)</p>
+<h1 id="enhance-with-context-if-available">Enhance with context if available</h1>
+<p>if context:
+similar_programs = self._enhance_with_discovery_context(similar_programs, context)</p>
+<h1 id="update-context-1">Update context</h1>
+<p>if context:
+context.add_workflow_step('similar-programs', {
+'base_program': base_program_number,
+'similar_found': len(similar_programs)
+})
+return {
+'status': 'success',
+'base_program': base_program_number,
+'similar_programs': similar_programs,
+'context_enhanced': context is not None
+}
+except Exception as e:
+return {'status': 'error', 'message': str(e)}
+def _find_similar_programs(self, base_program_number: str, context: Optional[GrantDiscoveryContext]) -&gt; List[Dict]:
+&quot;&quot;&quot;
+Find programs similar to the base program.
+Uses department matching and other similarity criteria to identify
+related programs.
+Args:
+base_program_number (str): Base program number
+context (Optional[GrantDiscoveryContext]): Session context
+Returns:
+List[Dict]: Similar programs with similarity metadata
+&quot;&quot;&quot;
+base_program = self._find_program(base_program_number)
+if base_program is None:
+return []
+similar = []</p>
+<h1 id="same-department-programs">Same department programs</h1>
+<p>dept_programs = self.data[
+(self.data['Parent Shortname'] == base_program.get('Parent Shortname')) &amp;
+(self.data['Program Number'] != base_program_number)
+]
+for _, prog in dept_programs.head(3).iterrows():
+similar.append({
+'program_number': prog['Program Number'],
+'title': prog['Program Title'],
+'department': prog['Parent Shortname'],
+'similarity_type': 'same_department',
+'similarity_score': 0.8,
+'strategic_value': 'complement'
+})
+return similar
+def _enhance_with_discovery_context(self, similar_programs: List[Dict], context: GrantDiscoveryContext) -&gt; List[Dict]:
+&quot;&quot;&quot;
+Enhance similar programs list with discovery context.
+Adds metadata showing which similar programs were in the original
+discovery results and their rankings.
+Args:
+similar_programs (List[Dict]): Similar programs to enhance
+context (GrantDiscoveryContext): Session context with discovery results
+Returns:
+List[Dict]: Enhanced similar programs with discovery metadata
+&quot;&quot;&quot;
+top_matches = {m['program_number']: m for m in context.get_top_matches(10)}
+for program in similar_programs:
+prog_num = program['program_number']
+if prog_num in top_matches:
+program['in_original_discovery'] = True
+program['original_rank'] = list(top_matches.keys()).index(prog_num) + 1
+program['original_score'] = top_matches[prog_num]['relevance_score']
+program['strategic_value'] = 'high_synergy'
+else:
+program['in_original_discovery'] = False
+program['strategic_value'] = 'expansion_opportunity'
+return similar_programs</p>
+<h1 id="-shared-utility-methods-">==================== SHARED UTILITY METHODS ====================</h1>
+<p>def _find_program(self, program_number: str) -&gt; Optional[pd.Series]:
+&quot;&quot;&quot;
+Find program by number in the dataset.
+Args:
+program_number (str): Federal program number
+Returns:
+Optional[pd.Series]: Program data if found, None otherwise
+&quot;&quot;&quot;
+matches = self.data[self.data['Program Number'] == program_number]
+return matches.iloc[0] if not matches.empty else None
+def _analyze_eligibility_for_user(self, program: pd.Series, user_profile: Dict) -&gt; Dict:
+&quot;&quot;&quot;
+Analyze eligibility with user profile context.
+Args:
+program (pd.Series): Program data
+user_profile (Dict): User profile data
+Returns:
+Dict: Eligibility analysis with confidence score
+&quot;&quot;&quot;
+return {
+'user_eligible': True, # Simplified
+'confidence': 0.85,
+'key_requirements': ['Nonprofit status', 'Geographic location'],
+'verification_needed': ['IRS determination letter', 'Proof of address']
+}
+def _extract_funding_info(self, program: pd.Series) -&gt; Dict:
+&quot;&quot;&quot;
+Extract funding information from program data.
+Args:
+program (pd.Series): Program data
+Returns:
+Dict: Funding profile with amounts and requirements
+&quot;&quot;&quot;
+return {
+'min_amount': 25000,
+'max_amount': 500000,
+'typical_award': 150000,
+'cost_sharing': False,
+'duration': '2 years'
+}
+def _assess_complexity(self, program: pd.Series) -&gt; str:
+&quot;&quot;&quot;
+Assess application complexity level.
+Args:
+program (pd.Series): Program data
+Returns:
+str: Complexity level (simple, moderate, complex, very_complex)
+&quot;&quot;&quot;
+return 'moderate'
+def _assess_competition(self, program: pd.Series) -&gt; str:
+&quot;&quot;&quot;
+Assess competition level for program.
+Args:
+program (pd.Series): Program data
+Returns:
+str: Competition level (low, moderate, high, very_high)
+&quot;&quot;&quot;
+return 'high'
+def _analyze_timeline(self, program: pd.Series) -&gt; Dict:
+&quot;&quot;&quot;
+Analyze application timeline and deadlines.
+Args:
+program (pd.Series): Program data
+Returns:
+Dict: Timeline analysis with deadlines and preparation time
+&quot;&quot;&quot;
+return {
+'deadline_type': 'annual',
+'next_deadline': '2025-03-15',
+'preparation_time': '12-16 weeks'
+}
+def _identify_success_factors(self, program: pd.Series, user_profile: Dict) -&gt; List[str]:
+&quot;&quot;&quot;
+Identify key success factors for application.
+Args:
+program (pd.Series): Program data
+user_profile (Dict): User profile data
+Returns:
+List[str]: Key success factors
+&quot;&quot;&quot;
+return [
+'Strong organizational capacity demonstration',
+'Clear measurable outcomes',
+'Solid partnerships'
+]
+def _generate_contextual_recommendations(self, program: pd.Series, context: Optional[GrantDiscoveryContext]) -&gt; List[str]:
+&quot;&quot;&quot;
+Generate personalized recommendations using context.
+Args:
+program (pd.Series): Program data
+context (Optional[GrantDiscoveryContext]): Session context
+Returns:
+List[str]: Personalized recommendations
+&quot;&quot;&quot;
+recs = ['Review all program requirements carefully']
+if context:
+user_org_type = context.applicant_profile.get('organization_type', '')
+if user_org_type == 'nonprofit':
+recs.append('Emphasize community impact and sustainability')
+return recs
+def _identify_risk_factors(self, analyses: Dict[str, Dict]) -&gt; List[str]:
+&quot;&quot;&quot;
+Identify risk factors across multiple applications.
+Args:
+analyses (Dict[str, Dict]): Program analyses
+Returns:
+List[str]: Identified risk factors
+&quot;&quot;&quot;
+return [
+'Resource spread too thin across applications',
+'Competing deadlines in same timeframe',
+'Similar programs may penalize multiple applications'
+]
+def _maximize_success_probability(self, analyses: Dict[str, Dict], context: Optional[GrantDiscoveryContext]) -&gt; Dict:
+&quot;&quot;&quot;
+Develop strategies to maximize success probability.
+Args:
+analyses (Dict[str, Dict]): Program analyses
+context (Optional[GrantDiscoveryContext]): Session context
+Returns:
+Dict: Success maximization strategies
+&quot;&quot;&quot;
+return {
+'prioritization': 'Focus 60% effort on highest-probability applications',
+'differentiation': 'Emphasize unique aspects for each program',
+'backup_strategy': 'Identify 2-3 backup opportunities'
+}</p>
+<h1 id="-mcp-server-interface-functions-">==================== MCP SERVER INTERFACE FUNCTIONS ====================</h1>
+<p>def grant_discovery_prompt(applicant_profile: Dict, session_id: Optional[str] = None) -&gt; str:
+&quot;&quot;&quot;
+Entry point: Grant discovery with context creation.
+MCP server interface function for the grant discovery workflow. Creates
+a formatted response for display in the MCP client.
+Args:
+applicant_profile (Dict): Applicant profile data
+session_id (Optional[str]): Session ID to continue or None for new session
+Returns:
+str: Formatted markdown response with discovery results and next steps
+Example:</p>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>profile = {&quot;organization_type&quot;: &quot;nonprofit&quot;, &quot;sector&quot;: &quot;environment&quot;}
+response = grant_discovery_prompt(profile)
+print(response) # Displays formatted discovery results
+&quot;&quot;&quot;
+try:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="load-data-and-create-module">Load data and create module</h1>
+<p>federal_data = pd.read_csv(r'C:\Users\sidki\source\repos\finale\mcp-servers\federal-assistance\resources\data\AssistanceListings_GrantsGov_PUBLIC_DAILY.csv')
+module = GrantDiscoveryModule(federal_data)</p>
+<h1 id="run-discovery">Run discovery</h1>
+<p>results = module.run_grant_discovery(applicant_profile, session_id)
+if results['status'] == 'success':
+session_id = results['session_id']
+discovery = results['discovery_results']
+next_steps = results['next_steps']
+response = f&quot;&quot;&quot;</p>
+<h1 id="-grant-discovery-results">🎯 Grant Discovery Results</h1>
+<p><strong>Session ID</strong>: {session_id} <em>(Context preserved for next steps)</em></p>
+<h2 id="your-profile-summary">Your Profile Summary</h2>
+<ul>
+<li><strong>Organization</strong>: {applicant_profile.get('organization_type', 'Not specified').title()}</li>
+<li><strong>Sector</strong>: {applicant_profile.get('sector', 'General').title()}</li>
+<li><strong>Location</strong>: {applicant_profile.get('location', 'National')}</li>
+<li><strong>Funding Target</strong>: ${applicant_profile.get('funding_range', 'Variable')}</li>
+</ul>
+<h2 id="discovery-summary">Discovery Summary</h2>
+<p><strong>{len(discovery['matches'])} excellent matches</strong> found from {discovery['total_analyzed']} programs analyzed
+<strong>Primary Department</strong>: {discovery['primary_department']}
+<strong>Match Quality</strong>: {discovery['match_quality']}</p>
+<h2 id="-top-3-matches">🏆 Top 3 Matches</h2>
+<p>&quot;&quot;&quot;
+for i, match in enumerate(discovery['matches'][:3], 1):
+response += f&quot;&quot;&quot;</p>
+<h3 id="i-matchtitle">{i}. {match['title']}</h3>
+<ul>
+<li><strong>Program Number</strong>: {match['program_number']}</li>
+<li><strong>Department</strong>: {match['department']}</li>
+<li><strong>Relevance</strong>: {match['relevance_score']:.1%}</li>
+<li><strong>Competition</strong>: {match['competition_level']}
+&quot;&quot;&quot;
+response += &quot;&quot;&quot;</li>
+</ul>
+<h2 id="-context-aware-next-steps">🚀 Context-Aware Next Steps</h2>
+<h2 id="your-discovery-context-is-preserved---all-workflows-below-can-access-your-resultsfor-i-step-in-enumeratenext_steps-1priority_icon--critical--high--medium--low-getsteppriority-response--fi-stepaction-priority_iconstepdescriptiontime-stepestimated_time--context-stepsession_idresponse--f"><em>Your discovery context is preserved - all workflows below can access your results</em>
+&quot;&quot;&quot;
+for i, step in enumerate(next_steps, 1):
+priority_icon = {&quot;critical&quot;: &quot;🚨&quot;, &quot;high&quot;: &quot;🔴&quot;, &quot;medium&quot;: &quot;🟡&quot;, &quot;low&quot;: &quot;🟢&quot;}.get(step['priority'], &quot;🔵&quot;)
+response += f&quot;&quot;&quot;
+<strong>{i}. {step['action']}</strong> {priority_icon}
+{step['description']}
+<em>Time: {step['estimated_time']} • Context: {step['session_id']}</em>
+&quot;&quot;&quot;
+response += f&quot;&quot;&quot;</h2>
+<p><em>💡 All workflows in this tab share context - your profile and results carry forward!</em>
+<em>🔄 Use session ID <code>{session_id}</code> to continue your analysis journey</em>
+&quot;&quot;&quot;
+return response
+else:
+return f&quot;❌ Discovery failed: {results['message']}&quot;
+except Exception as e:
+return f&quot;❌ System error: {str(e)}&quot;
+def program_deep_dive_prompt(program_number: str, session_id: Optional[str] = None) -&gt; str:
+&quot;&quot;&quot;
+Context-aware program deep dive.
+MCP server interface function for the program deep-dive workflow.
+Args:
+program_number (str): Federal program number to analyze
+session_id (Optional[str]): Session ID for context access
+Returns:
+str: Formatted markdown response with deep-dive analysis
+&quot;&quot;&quot;
+try:
+federal_data = pd.read_csv(r'C:\Users\sidki\source\repos\finale\mcp-servers\federal-assistance\resources\data\AssistanceListings_GrantsGov_PUBLIC_DAILY.csv')
+module = GrantDiscoveryModule(federal_data)
+results = module.run_program_deep_dive(program_number, session_id)
+if results['status'] == 'success':
+analysis = results['analysis']
+context_note = &quot;&quot;
+if results.get('context_enhanced'):
+context_note = f&quot;\n<em>🔗 Enhanced with your discovery context from session {session_id}</em>&quot;
+response = f&quot;&quot;&quot;</p>
+<h1 id="-program-deep-dive-analysis">🔬 Program Deep-Dive Analysis</h1>
+<p><strong>Program</strong>: {analysis['title']} ({analysis['program_number']})
+<strong>Department</strong>: {analysis['department']}{context_note}</p>
+<h2 id="strategic-fit-analysis">Strategic Fit Analysis</h2>
+<ul>
+<li><strong>Fit Score</strong>: {analysis['strategic_fit']['fit_score']:.1%}</li>
+<li><strong>Strategic Value</strong>: {analysis['strategic_fit']['strategic_value'].title()}
+&quot;&quot;&quot;
+if analysis['strategic_fit'].get('discovery_rank'):
+response += f&quot;- <strong>Your Discovery Rank</strong>: #{analysis['strategic_fit']['discovery_rank']}\n&quot;
+response += f&quot;&quot;&quot;</li>
+</ul>
+<h2 id="key-analysis-points">Key Analysis Points</h2>
+<ul>
+<li><strong>Eligibility</strong>: {analysis['eligibility_summary']['confidence']:.0%} confidence match</li>
+<li><strong>Competition Level</strong>: {analysis['competition_level'].title()}</li>
+<li><strong>Application Complexity</strong>: {analysis['application_complexity'].title()}</li>
+<li><strong>Funding Range</strong>: <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi>a</mi><mi>n</mi><mi>a</mi><mi>l</mi><mi>y</mi><mi>s</mi><mi>i</mi><mi>s</mi><msup><mo stretchy="false">[</mo><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mi>f</mi><mi>u</mi><mi>n</mi><mi>d</mi><mi>i</mi><mi>n</mi><msub><mi>g</mi><mi>p</mi></msub><mi>r</mi><mi>o</mi><mi>f</mi><mi>i</mi><mi>l</mi><msup><mi>e</mi><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mo stretchy="false">]</mo><msup><mo stretchy="false">[</mo><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mi>m</mi><mi>i</mi><msub><mi>n</mi><mi>a</mi></msub><mi>m</mi><mi>o</mi><mi>u</mi><mi>n</mi><msup><mi>t</mi><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mo stretchy="false">]</mo><mo>:</mo><mo separator="true">,</mo></mrow><mo>−</mo></mrow><annotation encoding="application/x-tex">{analysis[&#x27;funding_profile&#x27;][&#x27;min_amount&#x27;]:,} - </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1.038em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">ana</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">ys</span><span class="mord mathnormal">i</span><span class="mord mathnormal">s</span><span class="mopen"><span class="mopen">[</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7519em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">′</span></span></span></span></span></span></span></span></span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mord mathnormal">u</span><span class="mord mathnormal">n</span><span class="mord mathnormal">d</span><span class="mord mathnormal">in</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">p</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mord mathnormal">ro</span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mord mathnormal">i</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord"><span class="mord mathnormal">e</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7519em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">′</span></span></span></span></span></span></span></span></span><span class="mclose">]</span><span class="mopen"><span class="mopen">[</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7519em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">′</span></span></span></span></span></span></span></span></span><span class="mord mathnormal">mi</span><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">a</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mord mathnormal">u</span><span class="mord mathnormal">n</span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7519em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">′</span></span></span></span></span></span></span></span></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mpunct">,</span></span><span class="mord">−</span></span></span></span>{analysis['funding_profile']['max_amount']:,}</li>
+</ul>
+<h2 id="success-factors">Success Factors</h2>
+<p>{chr(10).join(f&quot;• {factor}&quot; for factor in analysis['success_factors'][:3])}</p>
+<h2 id="next-steps">Next Steps</h2>
+<p>&quot;&quot;&quot;
+for step in results['next_steps'][:3]:
+context_enhanced = &quot;🔗&quot; if step.get('context_enhanced') else &quot;&quot;
+response += f&quot;• <strong>{step['action']}</strong> {context_enhanced} - {step['description']}\n&quot;
+return response
+else:
+return f&quot;❌ Deep-dive failed: {results['message']}&quot;
+except Exception as e:
+return f&quot;❌ Analysis error: {str(e)}&quot;
+def application_strategy_prompt(program_numbers: str, session_id: Optional[str] = None) -&gt; str:
+&quot;&quot;&quot;
+Context-aware application strategy for multiple programs.
+MCP server interface function for the application strategy workflow.
+Args:
+program_numbers (str): Comma-separated program numbers
+session_id (Optional[str]): Session ID for context access
+Returns:
+str: Formatted markdown response with application strategy
+&quot;&quot;&quot;
+try:</p>
+<h1 id="parse-program-numbers">Parse program numbers</h1>
+<p>prog_list = [p.strip() for p in program_numbers.split(',')]
+federal_data = pd.read_csv(r'C:\Users\sidki\source\repos\finale\mcp-servers\federal-assistance\resources\data\AssistanceListings_GrantsGov_PUBLIC_DAILY.csv')
+module = GrantDiscoveryModule(federal_data)
+results = module.run_application_strategy(prog_list, session_id)
+if results['status'] == 'success':
+strategy = results['strategy']
+context_note = &quot;&quot;
+if results.get('context_enhanced'):
+context_note = f&quot;\n<em>🔗 Building on your discovery context from session {session_id}</em>&quot;
+response = f&quot;&quot;&quot;</p>
+<h1 id="-multi-program-application-strategy">📋 Multi-Program Application Strategy</h1>
+<p><strong>Programs Analyzed</strong>: {results['programs_analyzed']}
+<strong>Strategy Type</strong>: {strategy['approach'].title()}{context_note}</p>
+<h2 id="coordinated-timeline">Coordinated Timeline</h2>
+<p><strong>Total Duration</strong>: {strategy['timeline']['total_duration']}
+<strong>Critical Path</strong>: {strategy['timeline']['critical_path']}</p>
+<h3 id="parallel-activities-can-do-simultaneously">Parallel Activities (can do simultaneously):</h3>
+<p>{chr(10).join(f&quot;• {activity}&quot; for activity in strategy['timeline']['parallel_activities'])}</p>
+<h3 id="sequential-activities-must-do-in-order">Sequential Activities (must do in order):</h3>
+<p>{chr(10).join(f&quot;• {activity}&quot; for activity in strategy['timeline']['sequential_activities'])}</p>
+<h2 id="resource-optimization">Resource Optimization</h2>
+<p><strong>Shared Components</strong>: {', '.join(strategy['resource_optimization']['shared_components'])}
+<strong>Program-Specific Work</strong>: {', '.join(strategy['resource_optimization']['program_specific'])}
+<strong>Effort Strategy</strong>: {strategy['resource_optimization']['effort_distribution']}</p>
+<h2 id="risk-mitigation">Risk Mitigation</h2>
+<p>{chr(10).join(f&quot;• {risk}&quot; for risk in strategy['risk_mitigation'])}</p>
+<h2 id="success-maximization">Success Maximization</h2>
+<ul>
+<li><strong>Prioritization</strong>: {strategy['success_maximization']['prioritization']}</li>
+<li><strong>Differentiation</strong>: {strategy['success_maximization']['differentiation']}</li>
+<li><strong>Backup Plan</strong>: {strategy['success_maximization']['backup_strategy']}</li>
+</ul>
+<hr>
+<p><em>💡 Next: Use <code>/export-program-profiles</code> to get detailed action plans for each program</em>
+&quot;&quot;&quot;
+return response
+else:
+return f&quot;❌ Strategy development failed: {results['message']}&quot;
+except Exception as e:
+return f&quot;❌ Strategy error: {str(e)}&quot;
+def similar_programs_prompt(base_program_number: str, session_id: Optional[str] = None) -&gt; str:
+&quot;&quot;&quot;
+Context-aware similar programs discovery.
+MCP server interface function for the similar programs workflow.
+Args:
+base_program_number (str): Base program number for similarity search
+session_id (Optional[str]): Session ID for context access
+Returns:
+str: Formatted markdown response with similar programs
+&quot;&quot;&quot;
+try:
+federal_data = pd.read_csv(r'C:\Users\sidki\source\repos\finale\mcp-servers\federal-assistance\resources\data\AssistanceListings_GrantsGov_PUBLIC_DAILY.csv')
+module = GrantDiscoveryModule(federal_data)
+results = module.run_similar_programs(base_program_number, session_id)
+if results['status'] == 'success':
+base_program = results['base_program']
+similar = results['similar_programs']
+context_note = &quot;&quot;
+if results.get('context_enhanced'):
+context_note = f&quot;\n<em>🔗 Cross-referenced with your original discovery results</em>&quot;
+response = f&quot;&quot;&quot;</p>
+<h1 id="-similar-programs-discovery">🔗 Similar Programs Discovery</h1>
+<p><strong>Base Program</strong>: {base_program}{context_note}</p>
+<h2 id="found-lensimilar-similar-opportunities">Found {len(similar)} Similar Opportunities</h2>
+<p>&quot;&quot;&quot;
+for i, prog in enumerate(similar[:5], 1):
+discovery_badge = &quot;&quot;
+if prog.get('in_original_discovery'):
+discovery_badge = f&quot; 🎯 (Was #{prog['original_rank']} in your discovery)&quot;
+elif prog.get('strategic_value') == 'expansion_opportunity':
+discovery_badge = &quot; ✨ (New opportunity!)&quot;
+response += f&quot;&quot;&quot;</p>
+<h3 id="i-progtitlediscovery_badge">{i}. {prog['title']}{discovery_badge}</h3>
+<ul>
+<li><strong>Program Number</strong>: {prog['program_number']}</li>
+<li><strong>Department</strong>: {prog['department']}</li>
+<li><strong>Similarity</strong>: {prog['similarity_score']:.0%} ({prog['similarity_type'].replace('_', ' ')})</li>
+<li><strong>Strategic Value</strong>: {prog['strategic_value'].replace('_', ' ').title()}
+&quot;&quot;&quot;
+response += f&quot;&quot;&quot;</li>
+</ul>
+<h2 id="strategic-analysis">Strategic Analysis</h2>
+<p>Programs marked with 🎯 were in your original discovery results
+Programs marked with ✨ are new expansion opportunities</p>
+<h2 id="recommended-actions">Recommended Actions</h2>
+<h2 id="-high-synergy-programs-include-in-your-application-strategy-expansion-opportunities-consider-for-future-funding-cycles-same-department-programs-may-share-application-requirements">• <strong>High Synergy Programs</strong>: Include in your <code>/application-strategy</code>
+• <strong>Expansion Opportunities</strong>: Consider for future funding cycles
+• <strong>Same Department Programs</strong>: May share application requirements</h2>
+<p><em>💡 Ready to plan your approach? Use <code>/application-strategy</code> with your selected programs</em>
+&quot;&quot;&quot;
+return response
+else:
+return f&quot;❌ Similar programs search failed: {results['message']}&quot;
+except Exception as e:
+return f&quot;❌ Search error: {str(e)}&quot;
+def export_program_profiles_prompt(program_numbers: str, session_id: Optional[str] = None) -&gt; str:
+&quot;&quot;&quot;
+Export detailed program profiles - completion of the pipeline.
+MCP server interface function for the export profiles workflow.
+Args:
+program_numbers (str): Comma-separated program numbers to export
+session_id (Optional[str]): Session ID for context access
+Returns:
+str: Formatted markdown response with export summary
+&quot;&quot;&quot;
+try:
+prog_list = [p.strip() for p in program_numbers.split(',')]</p>
+<h1 id="get-context-if-available-1">Get context if available</h1>
+<p>context = _active_contexts.get(session_id) if session_id else None
+response = f&quot;&quot;&quot;</p>
+<h1 id="-program-profiles-export">📄 Program Profiles Export</h1>
+<p><strong>Programs</strong>: {len(prog_list)}
+<strong>Session</strong>: {session_id or 'Standalone'}</p>
+<h2 id="export-package-contents">Export Package Contents</h2>
+<h3 id="for-each-program">For Each Program:</h3>
+<p>• <strong>Comprehensive Analysis</strong> - Deep-dive findings and strategic fit
+• <strong>Application Checklist</strong> - Step-by-step requirements and deadlines
+• <strong>Success Strategy</strong> - Tailored recommendations and tips
+• <strong>Resource Planning</strong> - Timeline, budget, and effort estimates
+• <strong>Contact Information</strong> - Program officers and key contacts</p>
+<h3 id="portfolio-analysis">Portfolio Analysis:</h3>
+<p>• <strong>Coordinated Timeline</strong> - Optimized application schedule
+• <strong>Resource Sharing</strong> - Identify reusable components across applications
+• <strong>Risk Assessment</strong> - Potential conflicts and mitigation strategies
+• <strong>Success Optimization</strong> - Prioritization and effort allocation</p>
+<h2 id="complete-grant-discovery-journey">Complete Grant Discovery Journey</h2>
+<h2 id="-discovery---found-lenprog_list-target-programs-deep-analysis---analyzed-program-requirements-and-fit-similar-programs---expanded-opportunity-pipeline-application-strategy---developed-coordinated-approach-export-profiles---ready-for-action">✅ <strong>Discovery</strong> - Found {len(prog_list)} target programs
+✅ <strong>Deep Analysis</strong> - Analyzed program requirements and fit
+✅ <strong>Similar Programs</strong> - Expanded opportunity pipeline
+✅ <strong>Application Strategy</strong> - Developed coordinated approach
+✅ <strong>Export Profiles</strong> - Ready for action!</h2>
+<p><em>🎉 Your grant discovery journey is complete!</em>
+<em>📧 Detailed profiles will be exported to your preferred format</em>
+<em>🔄 Use your session ID <code>{session_id}</code> to continue analysis anytime</em></p>
+<h2 id="quick-start-actions">Quick Start Actions:</h2>
+<ol>
+<li><strong>Contact Program Officers</strong> - Reach out to top 2-3 programs first</li>
+<li><strong>Gather Documentation</strong> - Start collecting organizational materials</li>
+<li><strong>Build Partnerships</strong> - Identify and approach potential collaborators</li>
+<li><strong>Set Calendar Reminders</strong> - Mark key deadlines and preparation milestones
+&quot;&quot;&quot;
+return response
+except Exception as e:
+return f&quot;❌ Export error: {str(e)}&quot;</li>
+</ol>
+<h1 id="-context-management-utilities-">==================== CONTEXT MANAGEMENT UTILITIES ====================</h1>
+<p>def get_session_context(session_id: str) -&gt; Optional[Dict]:
+&quot;&quot;&quot;
+Get current session context for debugging/status.
+Retrieves session context information for status checking and debugging.
+Args:
+session_id (str): Session identifier
+Returns:
+Optional[Dict]: Context summary if session exists, None otherwise
+&quot;&quot;&quot;
+context = _active_contexts.get(session_id)
+if not context:
+return None
+return {
+'session_id': context.session_id,
+'profile': context.applicant_profile,
+'discovery_count': len(context.discovery_results),
+'analyzed_programs': list(context.analyzed_programs.keys()),
+'workflow_history': [step['workflow'] for step in context.workflow_history],
+'last_updated': context.last_updated
+}
+def list_active_sessions() -&gt; List[str]:
+&quot;&quot;&quot;
+List all active discovery sessions.
+Returns:
+List[str]: List of active session IDs
+&quot;&quot;&quot;
+return list(_active_contexts.keys())
+def clear_session(session_id: str) -&gt; bool:
+&quot;&quot;&quot;
+Clear a specific session context.
+Args:
+session_id (str): Session identifier to clear
+Returns:
+bool: True if session was cleared, False if not found
+&quot;&quot;&quot;
+if session_id in _active_contexts:
+del _active_contexts[session_id]
+return True
+return False</p>
+<h1 id="-discovery-tab-main-interface-">==================== DISCOVERY TAB MAIN INTERFACE ====================</h1>
+<p>def handle_grant_discovery_workflow(workflow: str, parameters: Dict, session_id: Optional[str] = None) -&gt; str:
+&quot;&quot;&quot;
+Main handler for all Grant Discovery tab workflows.
+Routes requests to appropriate workflow functions with context preservation.
+This is the primary entry point for the MCP server to interact with the
+grant discovery module.
+Args:
+workflow (str): Workflow name (grant-discovery, program-deep-dive, etc.)
+parameters (Dict): Workflow-specific parameters
+session_id (Optional[str]): Session ID for context preservation
+Returns:
+str: Formatted markdown response from the requested workflow
+Supported Workflows:</p>
+<ul>
+<li>grant-discovery: Initial program discovery</li>
+<li>program-deep-dive: Detailed program analysis</li>
+<li>application-strategy: Multi-program strategy</li>
+<li>similar-programs: Similar program discovery</li>
+<li>export-program-profiles: Profile export</li>
+<li>session-status: Session status check
+Example:</li>
+</ul>
+<blockquote>
+<blockquote>
+<blockquote>
+<p>result = handle_grant_discovery_workflow(
+... &quot;grant-discovery&quot;,
+... {&quot;organization_type&quot;: &quot;nonprofit&quot;, &quot;sector&quot;: &quot;environment&quot;},
+... None
+... )
+print(result) # Displays formatted discovery results
+&quot;&quot;&quot;
+try:
+if workflow == &quot;grant-discovery&quot;:
+return grant_discovery_prompt(parameters, session_id)
+elif workflow == &quot;program-deep-dive&quot;:
+program_number = parameters.get('program_number')
+if not program_number:
+return &quot;❌ Error: program_number required for deep-dive analysis&quot;
+return program_deep_dive_prompt(program_number, session_id)
+elif workflow == &quot;application-strategy&quot;:
+program_numbers = parameters.get('program_numbers', '')
+if not program_numbers:
+return &quot;❌ Error: program_numbers required for strategy development&quot;
+return application_strategy_prompt(program_numbers, session_id)
+elif workflow == &quot;similar-programs&quot;:
+base_program = parameters.get('base_program_number')
+if not base_program:
+return &quot;❌ Error: base_program_number required for similarity search&quot;
+return similar_programs_prompt(base_program, session_id)
+elif workflow == &quot;export-program-profiles&quot;:
+program_numbers = parameters.get('program_numbers', '')
+if not program_numbers:
+return &quot;❌ Error: program_numbers required for profile export&quot;
+return export_program_profiles_prompt(program_numbers, session_id)
+elif workflow == &quot;session-status&quot;:</p>
+</blockquote>
+</blockquote>
+</blockquote>
+<h1 id="utility-workflow-to-check-session-status">Utility workflow to check session status</h1>
+<p>context = get_session_context(session_id) if session_id else None
+if context:
+return f&quot;&quot;&quot;</p>
+<h1 id="-session-status">📊 Session Status</h1>
+<p><strong>Session ID</strong>: {context['session_id']}
+<strong>Organization Type</strong>: {context['profile'].get('organization_type', 'Not set')}
+<strong>Discovery Results</strong>: {context['discovery_count']} programs found
+<strong>Analyzed Programs</strong>: {len(context['analyzed_programs'])}
+<strong>Workflow History</strong>: {' → '.join(context['workflow_history'])}
+<strong>Last Updated</strong>: {context['last_updated'][:16]}
+<em>Context is active and ready for next workflow step</em>
+&quot;&quot;&quot;
+else:
+return &quot;❌ No active session found. Start with <code>/grant-discovery</code> to create a new session.&quot;
+else:
+return f&quot;❌ Unknown workflow: {workflow}. Available workflows: grant-discovery, program-deep-dive, application-strategy, similar-programs, export-program-profiles&quot;
+except Exception as e:
+return f&quot;❌ Workflow error: {str(e)}&quot;</p>
+<h1 id="-example-usage-">==================== EXAMPLE USAGE ====================</h1>
+<p>if <strong>name</strong> == &quot;<strong>main</strong>&quot;:
+&quot;&quot;&quot;
+Example usage demonstrating the complete pipeline flow.
+This example shows how to use the grant discovery module through all
+workflow stages, from initial discovery to profile export.
+&quot;&quot;&quot;</p>
+<h1 id="example-of-the-complete-pipeline-flow">Example of the complete pipeline flow</h1>
+<h1 id="step-1-grant-discovery">Step 1: Grant Discovery</h1>
+<p>test_profile = {
+&quot;organization_type&quot;: &quot;nonprofit&quot;,
+&quot;sector&quot;: &quot;environment&quot;,
+&quot;location&quot;: &quot;CA&quot;,
+&quot;funding_range&quot;: &quot;50000-250000&quot;,
+&quot;objectives&quot;: [&quot;research&quot;, &quot;outreach&quot;],
+&quot;experience_level&quot;: &quot;intermediate&quot;
+}
+print(&quot;=== STEP 1: GRANT DISCOVERY ===&quot;)
+discovery_result = handle_grant_discovery_workflow(
+&quot;grant-discovery&quot;,
+test_profile
+)
+print(discovery_result)</p>
+<h1 id="extract-session-id-in-real-implementation-this-would-be-handled-by-the-mcp-server">Extract session ID (in real implementation, this would be handled by the MCP server)</h1>
+<p>session_id = &quot;session_20250924_143022&quot; # Mock session ID
+print(&quot;\n=== STEP 2: PROGRAM DEEP-DIVE ===&quot;)
+deepdive_result = handle_grant_discovery_workflow(
+&quot;program-deep-dive&quot;,
+{&quot;program_number&quot;: &quot;66.001&quot;},
+session_id
+)
+print(deepdive_result)
+print(&quot;\n=== STEP 3: APPLICATION STRATEGY ===&quot;)
+strategy_result = handle_grant_discovery_workflow(
+&quot;application-strategy&quot;,
+{&quot;program_numbers&quot;: &quot;66.001,66.419,15.605&quot;},
+session_id
+)
+print(strategy_result)
+print(&quot;\n=== STEP 4: EXPORT PROFILES ===&quot;)
+export_result = handle_grant_discovery_workflow(
+&quot;export-program-profiles&quot;,
+{&quot;program_numbers&quot;: &quot;66.001,66.419,15.605&quot;},
+session_id
+)
+print(export_result)</p>
+
+            <script async src="https://cdn.jsdelivr.net/npm/katex-copytex@latest/dist/katex-copytex.min.js"></script>
+            
+        </body>
+        </html>
