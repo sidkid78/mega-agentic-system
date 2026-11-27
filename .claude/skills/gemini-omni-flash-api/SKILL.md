@@ -5,14 +5,14 @@ description: Use this skill for generative video editing, text-to-video, image-r
 
 # Gemini Omni Flash Skill
 
-This skill uses the Gemini Omni Flash model (`gemini-omni-1.1-flash`) to perform text to video generation, image to video generation and video editing.
+This skill uses the Gemini Omni Flash model (`gemini-omni-1.2-flash`) to perform text to video generation, image to video generation and video editing.
 
 > [!WARNING]
 > **Important Regional Restrictions**: Uploading videos to use for video edits is **NOT** available in the EEA, Switzerland, the United Kingdom, and some US states. If a video-to-video edit completes quickly with empty outputs (`total_output_tokens: 0` or no video content), it is likely due to this restriction.
 
 ## Core capabilities
 
-1. **Video editing and refinement**: Editing existing videos (maximum duration 10 seconds), applying stylistic changes, or performing inpainting/outpainting.
+1. **Video editing and refinement**: Editing existing videos (maximum duration 15 seconds), applying stylistic changes, or performing inpainting/outpainting.
 2. **Text to video**: Generating videos from a text prompt.
 3. **First-frame to video**: Generating videos from a single input image.
 4. **Image-referenced generation**: Using style, character, or object references from images to guide video generation.
@@ -29,7 +29,7 @@ This skill uses the Gemini Omni Flash model (`gemini-omni-1.1-flash`) to perform
 
 ## Reference Documentation
 
-* **Interactions API**: All operations and state management for the Gemini Omni Flash model (`gemini-omni-1.1-flash`) are handled via the [Interactions API](https://ai.google.dev/gemini-api/docs/interactions-overview).
+* **Interactions API**: All operations and state management for the Gemini Omni Flash model (`gemini-omni-1.2-flash`) are handled via the [Interactions API](https://ai.google.dev/gemini-api/docs/interactions-overview).
 * **Files API**: Input media files (such as reference images and videos) must be uploaded via the [Files API](https://ai.google.dev/gemini-api/docs/interactions/files) first before being referenced in generations. The uploaded file URI and MIME type are then included in the `interactions.create` input parts array.
 * **[Interactions API Skill Reference](https://github.com/google-gemini/gemini-skills/blob/main/skills/gemini-interactions-api/SKILL.md)**: Platform-wide guidelines, current model specifications, and SDK usage rules for the Interactions API.
 

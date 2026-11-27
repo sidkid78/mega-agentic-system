@@ -18,6 +18,7 @@ import {
     OMNI_MIN_DURATION,
     OMNI_MAX_DURATION,
     OMNI_VIDEO_TASKS,
+    omniDurationCap,
     type OmniVideoTask,
 } from "@/lib/omni-video-options"
 
@@ -73,10 +74,10 @@ export interface OmniVideoResult {
 export class OmniInteractionError extends Error {}
 
 /** Clamps a requested duration into the range Omni actually supports. */
-export function clampDuration(value: string | number): number | null {
+export function clampDuration(value: string | number, cap: number = OMNI_MAX_DURATION): number | null {
     const secs = parseInt(String(value).replace(/s$/i, ""), 10)
     if (Number.isNaN(secs)) return null
-    return Math.min(OMNI_MAX_DURATION, Math.max(OMNI_MIN_DURATION, secs))
+    return Math.min(cap, Math.max(OMNI_MIN_DURATION, secs))
 }
 
 function base64ToBlob(base64: string, mimeType: string): Blob {
@@ -162,7 +163,12 @@ export async function startOmniVideo(
     if (req.aspectRatio) responseFormat.aspect_ratio = req.aspectRatio
     if (req.resolution) responseFormat.resolution = req.resolution
     if (req.durationSeconds !== undefined) {
-        const secs = clampDuration(req.durationSeconds)
+        // The UI caps interpolation itself; here we only know the task and inputs.
+        const cap = omniDurationCap({
+            isExtension: req.task === "extend",
+            referenceVideoCount: req.referenceVideos?.length ?? 0,
+        })
+        const secs = clampDuration(req.durationSeconds, cap)
         if (secs !== null) responseFormat.duration = `${secs}s`
     }
 

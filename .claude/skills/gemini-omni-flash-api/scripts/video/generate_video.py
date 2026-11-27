@@ -51,7 +51,11 @@ def slugify(text):
     return text.strip('_')[:50]
 
 def parse_and_validate_duration(value):
-    """Parses and formats a duration integer between 3 and 10 with optional 's' suffix."""
+    """Parses and formats a duration integer between 3 and 15 with optional 's' suffix.
+
+    Omni 1.2 accepts 3-15s; first/last-frame interpolation and each extension
+    turn are limited to 10s, which the API enforces.
+    """
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -71,8 +75,8 @@ def parse_and_validate_duration(value):
         raise ValueError(f"Duration must be an integer, not a float (e.g., got {value}).")
         
     val_int = int(val)
-    if val_int < 3 or val_int > 10:
-        raise ValueError(f"Duration must be between 3 (inclusive) and 10 (inclusive) seconds. Got {val_int}.")
+    if val_int < 3 or val_int > 15:
+        raise ValueError(f"Duration must be between 3 (inclusive) and 15 (inclusive) seconds. Got {val_int}.")
         
     return f"{val_int}s"
 
@@ -180,7 +184,7 @@ def download_video_file(file_uri, output_path, api_key):
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Error downloading video file: {e.code} - {e.read().decode()}")
 
-def generate_video(prompt, api_key, model="gemini-omni-1.1-flash", aspect_ratio="16:9", duration=None, image_path=None, video_path=None, output_path="output.mp4", strip_audio=False, previous_interaction_id=None):
+def generate_video(prompt, api_key, model="gemini-omni-1.2-flash", aspect_ratio="16:9", duration=None, image_path=None, video_path=None, output_path="output.mp4", strip_audio=False, previous_interaction_id=None):
     """Creates an interaction with the video model and downloads the resulting video using the official google-genai SDK."""
     duration = parse_and_validate_duration(duration)
     input_parts = []
@@ -285,7 +289,7 @@ def run_job(job, api_key):
     image_path = job.get("image")
     video_path = job.get("video")
     output_path = job.get("output")
-    model = job.get("model", "gemini-omni-1.1-flash")
+    model = job.get("model", "gemini-omni-1.2-flash")
     strip_audio = job.get("strip_audio", False)
     previous_interaction_id = job.get("previous_interaction_id")
 
@@ -318,8 +322,8 @@ def main():
     parser.add_argument("--image", action="append", help="Optional local image path or File API URI for referencing / image-to-video (can be specified multiple times)")
     parser.add_argument("--video", action="append", help="Optional local video path or File API URI for editing / extending (can be specified multiple times)")
     parser.add_argument("--aspect-ratio", default="16:9", choices=["16:9", "9:16"], help="Aspect ratio (default: 16:9)")
-    parser.add_argument("--duration", type=argparse_duration_type, default=None, help="Video duration as an integer between 3 and 10 seconds (e.g., 5, 10). Default: None (API/Model decides, typically 10s or matches source)")
-    parser.add_argument("--model", default="gemini-omni-1.1-flash", help="Gemini Omni Flash video model ID (default: gemini-omni-1.1-flash)")
+    parser.add_argument("--duration", type=argparse_duration_type, default=None, help="Video duration as an integer between 3 and 15 seconds (10 max for interpolation/extension) (e.g., 5, 15). Default: None (API/Model decides, typically 10s or matches source)")
+    parser.add_argument("--model", default="gemini-omni-1.2-flash", help="Gemini Omni Flash video model ID (default: gemini-omni-1.2-flash)")
     parser.add_argument("--output", help="Local output file path for single generation (default: media/output.mp4)")
     parser.add_argument("--strip-audio", "-a", action="store_true", help="Completely strip/disable audio stream from the input video(s) before uploading so Gemini Omni Flash can regenerate new audio from scratch")
     parser.add_argument("--previous-interaction-id", help="Optional Interaction ID of a previous generation for turn-by-turn editing")

@@ -20,7 +20,10 @@ import {
     OMNI_DURATIONS,
     OMNI_MIN_DURATION,
     OMNI_MAX_DURATION,
+    OMNI_MAX_SHORT_DURATION,
     OMNI_MAX_INPUT_VIDEO_SECONDS,
+    fitOmniDuration,
+    omniDurationOptions,
 } from "@/lib/omni-video-options"
 import {
     buildScenePrompt,
@@ -331,7 +334,7 @@ function VideoDropZone({
 }
 
 // Omni's option surface: aspect ratio, resolution (360p–4K, 1080p and 4K via
-// upscaling) and duration (3–10s at 24 FPS). Unlike Veo, no resolution locks
+// upscaling) and duration (3–15s at 24 FPS; 10s for interpolation and extension). Unlike Veo, no resolution locks
 // the clip to a fixed length, so every combination here is valid.
 const RESOLUTION_LABELS: Record<string, string> = {
     "360p": "360P (Draft)",
@@ -347,6 +350,7 @@ function VideoConfigPanel({
     onResolutionChange,
     durationSeconds,
     onDurationChange,
+    maxDuration = OMNI_MAX_DURATION,
 }: {
     aspectRatio: string
     onAspectRatioChange: (v: string) => void
@@ -355,6 +359,8 @@ function VideoConfigPanel({
     /** Omit the duration control entirely by leaving these out. */
     durationSeconds?: string
     onDurationChange?: (v: string) => void
+    /** Longest clip this mode allows (10s for interpolation and extension). */
+    maxDuration?: number
 }) {
     const hasDuration = durationSeconds !== undefined && onDurationChange !== undefined
 
@@ -392,12 +398,12 @@ function VideoConfigPanel({
             {hasDuration && (
                 <div className="space-y-2">
                     <label className="text-sm font-medium">Duration</label>
-                    <Select value={durationSeconds} onValueChange={onDurationChange}>
+                    <Select value={fitOmniDuration(durationSeconds, maxDuration)} onValueChange={onDurationChange}>
                         <SelectTrigger>
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            {OMNI_DURATIONS.map((d) => (
+                            {omniDurationOptions(maxDuration).map((d) => (
                                 <SelectItem key={d} value={d}>
                                     {d} seconds
                                 </SelectItem>
@@ -718,7 +724,7 @@ function useVideoGeneration() {
 
 // Builds multi-shot scenes from a cast (uploaded media with roles) and
 // timecoded shots. lib/omni-scene.ts turns that into Omni's tag syntax; this
-// component owns the editing UI and the 40s continuation chain.
+// component owns the editing UI and the 30s continuation chain.
 
 function newId(): string {
     return Math.random().toString(36).slice(2, 10)
@@ -1092,7 +1098,7 @@ function SceneStudio() {
     const isContinuation = mode === "continue" && canContinue
     const remaining = clipSeconds === null ? 10 : remainingExtensionSeconds(clipSeconds)
 
-    // Keep the extension length within what is left of the 40s budget: the
+    // Keep the extension length within what is left of the 30s budget: the
     // picked value is clamped on read rather than rewritten in an effect.
     const extOptions = useMemo(
         () => OMNI_DURATIONS.filter((d) => Number(d) <= Math.max(remaining, OMNI_MIN_DURATION)),
@@ -1148,7 +1154,7 @@ function SceneStudio() {
                 resolution,
                 // Size the clip to the storyboard when it runs past the picker.
                 durationSeconds: String(
-                    Math.min(OMNI_MAX_DURATION, Math.max(Number(duration), shotsEnd)),
+                    Math.min(built.maxDuration, Math.max(Number(duration), shotsEnd)),
                 ),
                 ...media,
             })
@@ -1252,6 +1258,7 @@ function SceneStudio() {
                                 onResolutionChange={setResolution}
                                 durationSeconds={duration}
                                 onDurationChange={setDuration}
+                                maxDuration={built.maxDuration}
                             />
                             <label className="flex items-center gap-2 text-sm">
                                 <input
@@ -1431,7 +1438,7 @@ export default function VideosPage() {
             prompt: interpPrompt,
             aspectRatio: interpAspect,
             resolution: interpRes,
-            durationSeconds: interpDur,
+            durationSeconds: fitOmniDuration(interpDur, OMNI_MAX_SHORT_DURATION),
             images: [
                 { base64: interpFirst.base64, mimeType: interpFirst.mimeType },
                 ...(interpLast
@@ -1448,7 +1455,7 @@ export default function VideosPage() {
             prompt: extPrompt.trim() || "Continue the scene.",
             aspectRatio: extAspect,
             resolution: extRes,
-            durationSeconds: extDur,
+            durationSeconds: fitOmniDuration(extDur, OMNI_MAX_SHORT_DURATION),
             // Omni infers the mode from the prompt, but an uploaded clip plus
             // text is ambiguous between extend and edit, so name the task.
             task: "extend",
@@ -1498,7 +1505,7 @@ export default function VideosPage() {
                             🎬 Video Generation
                         </h1>
                         <p className="text-lg text-zinc-700 dark:text-zinc-300">
-                            Generate, edit and extend 3–10s videos with Gemini Omni Flash —
+                            Generate, edit and extend 3–15s videos with Gemini Omni Flash —
                             every result can be edited again, turn by turn
                         </p>
                         <div className="flex items-center gap-2 mt-3 flex-wrap">
@@ -1536,7 +1543,7 @@ export default function VideosPage() {
                         <TabsTrigger value="omni">Edit ✨ Omni</TabsTrigger>
                     </TabsList>
 
-                    {/* ── Scene Studio: multi-shot storyboards + 40s continuation ── */}
+                    {/* ── Scene Studio: multi-shot storyboards + 30s continuation ── */}
                     {/* forceMount keeps the cast, shots and clip chain when switching tabs. */}
                     <TabsContent value="scene" forceMount className="data-[state=inactive]:hidden">
                         <SceneStudio />
@@ -1549,7 +1556,7 @@ export default function VideosPage() {
                                 <CardHeader>
                                     <CardTitle>Text to Video</CardTitle>
                                     <CardDescription>
-                                        Describe a scene and Omni will generate a 3–10s video with native audio
+                                        Describe a scene and Omni will generate a 3–15s video with native audio
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent className="space-y-4">
@@ -1824,6 +1831,7 @@ export default function VideosPage() {
                                         onResolutionChange={setInterpRes}
                                         durationSeconds={interpDur}
                                         onDurationChange={setInterpDur}
+                                        maxDuration={OMNI_MAX_SHORT_DURATION}
                                     />
 
                                     <Button
@@ -1904,6 +1912,7 @@ export default function VideosPage() {
                                         onResolutionChange={setExtRes}
                                         durationSeconds={extDur}
                                         onDurationChange={setExtDur}
+                                        maxDuration={OMNI_MAX_SHORT_DURATION}
                                     />
 
                                     <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 space-y-1">
@@ -2116,7 +2125,7 @@ export default function VideosPage() {
                         </div>
                         <div>
                             <p className="font-medium text-zinc-700 dark:text-zinc-300 mb-1">Duration</p>
-                            <p>3–10s @ 24fps</p>
+                            <p>3–15s @ 24fps</p>
                         </div>
                         <div>
                             <p className="font-medium text-zinc-700 dark:text-zinc-300 mb-1">Audio</p>

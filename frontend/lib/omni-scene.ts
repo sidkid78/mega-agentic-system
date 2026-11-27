@@ -13,10 +13,10 @@
  *
  * Pure and SDK-free, so the client page can import it directly.
  */
-import { OMNI_MAX_DURATION } from "@/lib/omni-video-options"
+import { OMNI_MAX_SHORT_DURATION, omniDurationCap } from "@/lib/omni-video-options"
 
-/** Each extension adds up to 10s; Omni caps an extended video at 40s total. */
-export const OMNI_MAX_EXTENDED_SECONDS = 40
+/** Each extension adds up to 10s; Omni 1.2 caps an extended video at 30s total. */
+export const OMNI_MAX_EXTENDED_SECONDS = 30
 
 /** Soft UI caps — the guide demonstrates 6 reference images in one prompt. */
 export const SCENE_MAX_REFERENCE_IMAGES = 6
@@ -63,6 +63,8 @@ export interface BuiltScene {
     images: { base64: string; mimeType: string }[]
     /** Reference videos in <VIDEO_REF_N> order. */
     referenceVideos: { base64: string; mimeType: string }[]
+    /** Longest clip Omni accepts for this request (10s for interpolation, extensions, or 2+ reference videos). */
+    maxDuration: number
     /** Problems the UI should show before letting the user generate. */
     warnings: string[]
 }
@@ -133,14 +135,19 @@ export function buildScenePrompt(spec: SceneSpec): BuiltScene {
         .filter((s) => s.description.trim())
         .sort((a, b) => a.start - b.start)
 
-    const cap = isContinuation ? 10 : OMNI_MAX_DURATION
+    const cap = omniDurationCap({
+        isExtension: isContinuation,
+        // Two images (first + last, or a loop reusing the first) means interpolation.
+        isInterpolation: Boolean(last) || Boolean(spec.loop && first),
+        referenceVideoCount: refVideos.length,
+    })
     for (const s of shots) {
         if (s.end <= s.start) warnings.push(`Shot at ${s.start}s ends before it starts.`)
         if (s.end > cap) {
             warnings.push(
                 isContinuation
                     ? `Shot ending at ${s.end}s overruns the 10s an extension adds (0s is the start of the extension).`
-                    : `Shot ending at ${s.end}s overruns Omni's ${OMNI_MAX_DURATION}s clip limit — continue the scene for longer.`,
+                    : `Shot ending at ${s.end}s overruns the ${cap}s this clip allows${cap === OMNI_MAX_SHORT_DURATION ? " (first/last frames or 2+ reference videos limit it to 10s)" : ""} — continue the scene for longer.`,
             )
         }
     }
@@ -217,11 +224,12 @@ export function buildScenePrompt(spec: SceneSpec): BuiltScene {
         prompt: lines.join("\n"),
         images: orderedImages.map(({ base64, mimeType }) => ({ base64, mimeType })),
         referenceVideos: refVideos.map(({ base64, mimeType }) => ({ base64, mimeType })),
+        maxDuration: cap,
         warnings,
     }
 }
 
 /** Seconds the next continuation can add without passing Omni's 40s ceiling. */
 export function remainingExtensionSeconds(totalSoFar: number): number {
-    return Math.max(0, Math.min(10, OMNI_MAX_EXTENDED_SECONDS - totalSoFar))
+    return Math.max(0, Math.min(OMNI_MAX_SHORT_DURATION, OMNI_MAX_EXTENDED_SECONDS - totalSoFar))
 }

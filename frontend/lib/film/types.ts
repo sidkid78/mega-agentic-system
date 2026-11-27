@@ -75,7 +75,7 @@ export interface FilmScene {
     locationId?: string
     characterIds: string[]
     propIds: string[]
-    /** One Omni clip runs 3–10s. */
+    /** One Omni clip runs 3–15s. */
     durationSeconds: number
     shots: StoryboardShot[]
     video?: MediaRef & { interactionId: string }
