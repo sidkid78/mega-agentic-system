@@ -43,16 +43,16 @@ def get_default_client() -> genai.Client:
     return _default_client
 
 # ─── Models ──────────────────────────────────────────────────────────────────
-ORCHESTRATOR_MODEL = "gemini-3.1-pro-preview"  # Deep thinker / planner
-LEAD_MODEL         = "gemini-3.8-flash"         # Fast planner / delegator
-WORKER_MODEL       = "gemini-3.8-flash"         # Fast executor
+ORCHESTRATOR_MODEL = "gemini-4-carbon"  # Deep thinker / planner
+LEAD_MODEL         = "gemini-4-hydrogen"         # Fast planner / delegator
+WORKER_MODEL       = "gemini-4-hydrogen"         # Fast executor
 
 # ─── Thinking levels ─────────────────────────────────────────────────────────
 # Planners ran at HIGH, which put a full orch5 run at 3-6 minutes - too slow
 # to demo live. LOW keeps the hierarchy intact and cuts the planning legs;
 # raise PLANNER_THINKING back to HIGH for genuinely hard decomposition.
-PLANNER_THINKING = types.ThinkingLevel.LOW   # orchestrator + team leads
-WORKER_THINKING  = types.ThinkingLevel.LOW   # workers
+PLANNER_THINKING = "low"   # orchestrator + team leads
+WORKER_THINKING  = "low"   # workers
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -235,7 +235,7 @@ class Agent:
         self.cfg = config
         self.registry = registry
         self.mental_model = MentalModel(config.agent_id, config.workspace)
-        self._history: list[types.Content] = []
+        self._last_interaction_id: Optional[str] = None
 
     def _emit(self, **event) -> None:
         """Report structured progress, if anyone is listening."""
@@ -300,61 +300,78 @@ class Agent:
         return "\n".join(lines)
 
     # ── Tool declarations ────────────────────────────────────────────────────
-    def _get_tools(self) -> list[types.Tool]:
-        from google.genai.types import Schema, Type as GType
-
-        def _schema(**props) -> Schema:
-            return Schema(
-                type=GType.OBJECT,
-                properties={k: Schema(**v) for k, v in props.items()},
-            )
-
-        declarations = [
-            types.FunctionDeclaration(
-                name="task_create",
-                description="Register a new task in the shared task registry.",
-                parameters=_schema(
-                    task_id={"type": GType.STRING, "description": "Unique task ID"},
-                    description={"type": GType.STRING, "description": "What this task does"},
-                    assigned_to={"type": GType.STRING, "description": "Agent ID or role"},
-                ),
-            ),
-            types.FunctionDeclaration(
-                name="task_update",
-                description="Update a task's status. Call with 'completed' or 'failed'.",
-                parameters=_schema(
-                    task_id={"type": GType.STRING, "description": "Task ID to update"},
-                    status={"type": GType.STRING, "description": "completed|failed|in_progress|blocked"},
-                    result={"type": GType.STRING, "description": "Summary of what was done"},
-                ),
-            ),
-            types.FunctionDeclaration(
-                name="task_list",
-                description="List all pending tasks in the registry.",
-            ),
-            types.FunctionDeclaration(
-                name="update_mental_model",
-                description="Rewrite your mental model with new learnings from this run.",
-                parameters=_schema(
-                    content={"type": GType.STRING, "description": "Full updated mental model markdown"},
-                ),
-            ),
+    def _get_tools(self) -> list[dict[str, Any]]:
+        declarations: list[dict[str, Any]] = [
+            {
+                "type": "function",
+                "name": "task_create",
+                "description": "Register a new task in the shared task registry.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "task_id": {"type": "string", "description": "Unique task ID"},
+                        "description": {"type": "string", "description": "What this task does"},
+                        "assigned_to": {"type": "string", "description": "Agent ID or role"},
+                    },
+                    "required": ["task_id", "description", "assigned_to"],
+                },
+            },
+            {
+                "type": "function",
+                "name": "task_update",
+                "description": "Update a task's status. Call with 'completed' or 'failed'.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "task_id": {"type": "string", "description": "Task ID to update"},
+                        "status": {"type": "string", "description": "completed|failed|in_progress|blocked"},
+                        "result": {"type": "string", "description": "Summary of what was done"},
+                    },
+                    "required": ["task_id", "status"],
+                },
+            },
+            {
+                "type": "function",
+                "name": "task_list",
+                "description": "List all pending tasks in the registry.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                },
+            },
+            {
+                "type": "function",
+                "name": "update_mental_model",
+                "description": "Rewrite your mental model with new learnings from this run.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "content": {"type": "string", "description": "Full updated mental model markdown"},
+                    },
+                    "required": ["content"],
+                },
+            },
         ]
 
         # Workers also get a write_output tool (leads/orchestrators do not)
         if self.cfg.role == "worker":
             declarations.append(
-                types.FunctionDeclaration(
-                    name="write_output",
-                    description="Write your deliverable output to disk.",
-                    parameters=_schema(
-                        filename={"type": GType.STRING, "description": "Output filename"},
-                        content={"type": GType.STRING, "description": "File content"},
-                    ),
-                )
+                {
+                    "type": "function",
+                    "name": "write_output",
+                    "description": "Write your deliverable output to disk.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "filename": {"type": "string", "description": "Output filename"},
+                            "content": {"type": "string", "description": "File content"},
+                        },
+                        "required": ["filename", "content"],
+                    },
+                }
             )
 
-        return [types.Tool(function_declarations=declarations)]
+        return declarations
 
     # ── Tool execution ───────────────────────────────────────────────────────
     def _execute_tool(self, name: str, args: dict) -> str:
@@ -411,8 +428,8 @@ class Agent:
     # ── Agentic run loop ─────────────────────────────────────────────────────
     async def run(self, message: str, max_turns: int = 15) -> str:
         """
-        Run the agent on a message. Handles multi-turn function calling
-        until the model produces a final text response.
+        Run the agent on a message via the Interactions API. Handles multi-turn
+        function calling until the model produces a final text response.
         """
         tag = f"[{self.cfg.agent_id}]"
         print(f"\n{tag} Starting on: {message[:80]}...")
@@ -420,47 +437,57 @@ class Agent:
         self._emit(kind="agent_start", phase=f"{self.cfg.role} starting", prompt=message)
 
         system = self._build_system_prompt()
-        self._history.append(
-            types.Content(role="user", parts=[types.Part.from_text(text=message)])
-        )
+        thinking_level = WORKER_THINKING if self.cfg.role == "worker" else PLANNER_THINKING
+        tools = self._get_tools()
+        pending_input: Any = message
 
         for turn in range(max_turns):
             active_client = self.cfg.client or get_default_client()
-            response = await asyncio.to_thread(
-                active_client.models.generate_content,
-                model=self.cfg.model,
-                contents=self._history,
-                config=types.GenerateContentConfig(
-                    system_instruction=system,
-                    tools=self._get_tools(),
-                    thinking_config=types.ThinkingConfig(
-                        thinking_level=WORKER_THINKING
-                        if self.cfg.role == "worker"
-                        else PLANNER_THINKING
-                    ),
-                ),
-            )
+            kwargs: dict[str, Any] = {
+                "model": self.cfg.model,
+                "input": pending_input,
+                "tools": tools,
+                "generation_config": {"thinking_level": thinking_level},
+            }
+            if self._last_interaction_id:
+                kwargs["previous_interaction_id"] = self._last_interaction_id
+            else:
+                kwargs["system_instruction"] = system
 
-            # Collect all parts from this response turn
+            interaction = await asyncio.to_thread(active_client.interactions.create, **kwargs)
+            if getattr(interaction, "id", None):
+                self._last_interaction_id = interaction.id
+            try:
+                from main import usage_tracker
+
+                usage_tracker.record(self.cfg.model, interaction, label="orch5")
+            except Exception:
+                pass
+
+            # Collect text and function calls from interaction steps
             text_parts: list[str] = []
-            tool_calls: list[tuple[str, dict]] = []
+            tool_calls: list[tuple[str, str, dict]] = []
 
-            candidate = response.candidates[0]
-            for part in candidate.content.parts:
-                if part.thought:
-                    continue  # skip thinking tokens
-                if part.text:
-                    text_parts.append(part.text)
-                elif part.function_call:
-                    fc = part.function_call
-                    tool_calls.append((fc.name, dict(fc.args)))
-
-            # Append model turn to history
-            self._history.append(candidate.content)
+            for step in getattr(interaction, "steps", None) or []:
+                step_type = getattr(step, "type", None)
+                if step_type == "thought":
+                    continue
+                elif step_type == "model_output":
+                    for block in getattr(step, "content", None) or []:
+                        if getattr(block, "type", None) == "text":
+                            text = getattr(block, "text", None)
+                            if text:
+                                text_parts.append(text)
+                elif step_type == "function_call":
+                    args = getattr(step, "arguments", None)
+                    tool_calls.append((
+                        getattr(step, "id", "") or "",
+                        getattr(step, "name", "") or "",
+                        dict(args) if isinstance(args, dict) else {},
+                    ))
 
             if not tool_calls:
-                # Model gave a final text response — we're done
-                final = "\n".join(text_parts)
+                final = "\n".join(text_parts) or (getattr(interaction, "output_text", None) or "")
                 print(f"{tag} Done after {turn+1} turn(s).")
                 self._emit(
                     kind="agent_step",
@@ -473,25 +500,23 @@ class Agent:
                 return final
 
             # Execute all tool calls and feed results back
-            print(f"{tag} Turn {turn+1}: calling {[n for n,_ in tool_calls]}")
+            print(f"{tag} Turn {turn+1}: calling {[n for _, n, _ in tool_calls]}")
             self._emit(
                 kind="tool_calls",
                 phase=f"{self.cfg.role} turn {turn+1}",
-                response=", ".join(n for n, _ in tool_calls),
+                response=", ".join(n for _, n, _ in tool_calls),
             )
-            tool_result_parts: list[types.Part] = []
-            for tool_name, tool_args in tool_calls:
+            results_payload: list[dict[str, Any]] = []
+            for call_id, tool_name, tool_args in tool_calls:
                 result_str = self._execute_tool(tool_name, tool_args)
                 print(f"  └─ {tool_name}({tool_args}) → {result_str[:80]}")
-                tool_result_parts.append(
-                    types.Part.from_function_response(
-                        name=tool_name,
-                        response={"result": result_str},
-                    )
-                )
+                results_payload.append({
+                    "type": "function_result",
+                    "name": tool_name,
+                    "call_id": call_id,
+                    "result": {"content": [{"type": "text", "text": result_str}]},
+                })
 
-            self._history.append(
-                types.Content(role="user", parts=tool_result_parts)
-            )
+            pending_input = results_payload
 
         return f"[{self.cfg.agent_id}] Reached max turns ({max_turns})."

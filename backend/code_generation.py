@@ -7,11 +7,44 @@ import json
 from typing import Any, Dict, List, Optional, Literal
 from pathlib import Path
 from google import genai
-from google.genai import types
 from google.genai.errors import APIError
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
-from main import gemini_generate
+from main import extract_interaction_text, gemini_interact, usage_tracker
+
+
+def _interact_code(
+    client: genai.Client,
+    model: str,
+    prompt: str,
+    *,
+    system_instruction: Optional[str] = None,
+    thinking_level: Optional[str] = None,
+    temperature: Optional[float] = None,
+    schema: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Shared Interactions API helper for non-streaming code operations."""
+    kwargs: Dict[str, Any] = {"model": model, "input": prompt}
+    if system_instruction:
+        kwargs["system_instruction"] = system_instruction
+
+    gen_config: Dict[str, Any] = {}
+    if thinking_level:
+        gen_config["thinking_level"] = thinking_level
+    if temperature is not None:
+        gen_config["temperature"] = temperature
+    if gen_config:
+        kwargs["generation_config"] = gen_config
+
+    if schema is not None:
+        kwargs["response_format"] = {
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": schema,
+        }
+
+    interaction = gemini_interact(client, label="code", **kwargs)
+    return extract_interaction_text(interaction)
 
 
 # Structured output schemas
@@ -41,55 +74,35 @@ class TestCase(BaseModel):
 
 
 def generate_code(
-    client: genai.Client, 
-    requirements: str, 
-    model: str = "gemini-3.8-flash",
+    client: genai.Client,
+    requirements: str,
+    model: str = "gemini-4-hydrogen",
     language: str = "python",
     style: str = "clean",
     include_tests: bool = False,
     include_comments: bool = True,
     max_complexity: str = "moderate",
-    use_thinking: bool = True
+    use_thinking: bool = True,
+    temperature: Optional[float] = None,
 ) -> str:
     """
     Generate code based on natural language requirements using Gemini AI.
-    
-    This function takes a description of what code should do and uses the Gemini AI model
-    to generate clean, well-documented code that fulfills those requirements. Supports
-    multiple languages, styles, and complexity levels.
-    
+
     Args:
         client (genai.Client): An initialized Gemini API client for making requests
         requirements (str): A natural language description of what the code should do
-        model (str, optional): The Gemini model to use. Defaults to "gemini-3.5-flash".
+        model (str, optional): The Gemini model to use. Defaults to "gemini-4-hydrogen".
         language (str, optional): Programming language. Defaults to "python".
-            Options: "python", "javascript", "java", "go", "rust", "typescript", etc.
         style (str, optional): Code style. Defaults to "clean".
-            Options: "clean", "functional", "object-oriented", "minimal"
         include_tests (bool, optional): Include unit tests. Defaults to False.
         include_comments (bool, optional): Include code comments. Defaults to True.
         max_complexity (str, optional): Maximum code complexity. Defaults to "moderate".
-            Options: "simple", "moderate", "complex"
-        temperature (float, optional): Generation temperature (0-1). Defaults to 0.2.
         use_thinking (bool, optional): Use thinking mode for complex code. Defaults to True.
-    
+        temperature (float, optional): Optional sampling temperature. Defaults to None.
+
     Returns:
         str: The generated code as a string
-    
-    Raises:
-        APIError: If the API request fails
-    
-    Example:
-        >>> client = create_client()
-        >>> code = generate_code(
-        ...     client, 
-        ...     "Create a REST API endpoint for user authentication",
-        ...     language="python",
-        ...     include_tests=True
-        ... )
-        >>> print(code)
     """
-    # Build comprehensive prompt
     prompt = f"""Generate {language} code for the following requirements:
 
 Requirements:
@@ -110,26 +123,23 @@ Provide clean, well-documented code with:
 
 Output the code only, without additional explanations unless needed for setup."""
 
-    # Configure generation
-    config = types.GenerateContentConfig(
-        temperature=temperature,
-        system_instruction=f"You are an expert {language} developer who writes clean, efficient, and well-documented code following industry best practices.",
+    thinking_level = (
+        ("medium" if max_complexity == "complex" else "low")
+        if use_thinking
+        else "minimal"
     )
-    
-    # Add thinking config for complex reasoning (only for Gemini 2.5 models)
-    if use_thinking and "3" in model:
-        config.thinking_config = types.ThinkingConfig(
-            thinking_budget=512 if max_complexity == "complex" else 256
-        )
-
     try:
-        response = gemini_generate(client, label="code", 
-            model=model,
-            contents=prompt,
-            config=config
+        return _interact_code(
+            client,
+            model,
+            prompt,
+            system_instruction=(
+                f"You are an expert {language} developer who writes clean, "
+                "efficient, and well-documented code following industry best practices."
+            ),
+            thinking_level=thinking_level,
+            temperature=temperature,
         )
-        return response.text
-    
     except APIError as e:
         print(f"API Error: {e.code} - {e.message}")
         raise
@@ -138,26 +148,10 @@ Output the code only, without additional explanations unless needed for setup.""
 def generate_code_structured(
     client: genai.Client,
     requirements: str,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> CodeOutput:
     """
     Generate code with structured output including metadata.
-    
-    Returns a structured response with code, explanation, dependencies, and metadata.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        requirements (str): Natural language description of requirements
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        CodeOutput: Structured output with code and metadata
-    
-    Example:
-        >>> result = generate_code_structured(client, "Build a web scraper")
-        >>> print(result.code)
-        >>> print(f"Dependencies: {result.dependencies}")
-        >>> print(f"Complexity: {result.complexity}")
     """
     prompt = f"""Generate Python code for: {requirements}
 
@@ -167,40 +161,22 @@ Also provide:
 - Complexity assessment (simple/moderate/complex)
 - Language used"""
 
-    response = gemini_generate(client, label="code",
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=CodeOutput,
-        )
+    text = _interact_code(
+        client,
+        model,
+        prompt,
+        schema=CodeOutput.model_json_schema(),
     )
-    
-    return CodeOutput.model_validate_json(response.text)
+    return CodeOutput.model_validate_json(text)
 
 
 def generate_code_streaming(
     client: genai.Client,
     requirements: str,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ):
     """
-    Generate code with streaming output for real-time feedback.
-    
-    Yields code chunks as they are generated, useful for long code generation
-    or providing immediate feedback to users.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        requirements (str): Natural language description of requirements
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Yields:
-        str: Chunks of generated code
-    
-    Example:
-        >>> for chunk in generate_code_streaming(client, "Create a REST API"):
-        ...     print(chunk, end='', flush=True)
+    Generate code with streaming output for real-time feedback via Interactions API.
     """
     prompt = f"""Generate Python code for the following requirements:
 
@@ -208,43 +184,37 @@ def generate_code_streaming(
 
 Provide clean, well-documented code with error handling."""
 
-    response = client.models.generate_content_stream(
+    stream = client.interactions.create(
         model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction="You are an expert Python developer."
-        )
+        input=prompt,
+        system_instruction="You are an expert Python developer.",
+        stream=True,
     )
 
-    for chunk in response:
-        if chunk.text:
-            yield chunk.text
+    for event in stream:
+        etype = getattr(event, "event_type", None)
+        if etype == "step.delta":
+            delta = getattr(event, "delta", None)
+            if delta is not None and getattr(delta, "type", None) == "text":
+                text = getattr(delta, "text", None)
+                if text:
+                    yield text
+        elif etype == "interaction.completed":
+            interaction = getattr(event, "interaction", None)
+            if interaction is not None:
+                try:
+                    usage_tracker.record(model, interaction, label="code")
+                except Exception:
+                    pass
 
 
 def review_code(
     client: genai.Client,
     code: str,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> CodeReview:
     """
     Review code and provide structured feedback.
-    
-    Analyzes code for issues, security concerns, performance problems,
-    and provides suggestions for improvement.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        code (str): The code to review
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        CodeReview: Structured review with issues, suggestions, and rating
-    
-    Example:
-        >>> review = review_code(client, my_code)
-        >>> print(f"Rating: {review.rating}/10")
-        >>> for issue in review.issues:
-        ...     print(f"- {issue}")
     """
     prompt = f"""Review the following Python code and provide structured feedback:
 ```python
@@ -258,46 +228,30 @@ Analyze for:
 - Performance notes
 - Overall quality rating (1-10)"""
 
-    response = gemini_generate(client, label="code",
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=CodeReview,
-        )
+    text = _interact_code(
+        client,
+        model,
+        prompt,
+        schema=CodeReview.model_json_schema(),
     )
-    
-    return CodeReview.model_validate_json(response.text)
+    return CodeReview.model_validate_json(text)
 
 
 def explain_code(
     client: genai.Client,
     code: str,
     detail_level: Literal["brief", "detailed", "line-by-line"] = "detailed",
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Generate an explanation of what code does.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        code (str): The code to explain
-        detail_level (str, optional): Level of detail. Defaults to "detailed".
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        str: Explanation of the code
-    
-    Example:
-        >>> explanation = explain_code(client, complex_function)
-        >>> print(explanation)
     """
     detail_instructions = {
         "brief": "Provide a brief 2-3 sentence summary of what this code does.",
         "detailed": "Provide a detailed explanation of what this code does, including the main logic flow and key components.",
         "line-by-line": "Provide a line-by-line explanation of this code, explaining each significant line or block."
     }
-    
+
     prompt = f"""Explain the following Python code:
 ```python
 {code}
@@ -305,37 +259,17 @@ def explain_code(
 
 {detail_instructions[detail_level]}"""
 
-    response = gemini_generate(client, label="code",
-        model=model,
-        contents=prompt,
-    )
-    
-    return response.text
+    return _interact_code(client, model, prompt)
 
 
 def generate_tests(
     client: genai.Client,
     code: str,
     test_framework: str = "pytest",
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> List[TestCase]:
     """
     Generate unit tests for given code.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        code (str): The code to generate tests for
-        test_framework (str, optional): Test framework to use. Defaults to "pytest".
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        List[TestCase]: List of generated test cases
-    
-    Example:
-        >>> tests = generate_tests(client, my_function_code)
-        >>> for test in tests:
-        ...     print(test.test_name)
-        ...     print(test.test_code)
     """
     prompt = f"""Generate unit tests for the following Python code using {test_framework}:
 ```python
@@ -349,16 +283,9 @@ Create comprehensive tests covering:
 
 Return a JSON array of test cases."""
 
-    response = gemini_generate(client, label="code",
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=list[TestCase],
-        )
-    )
-    
-    test_data = json.loads(response.text)
+    schema = TypeAdapter(List[TestCase]).json_schema()
+    text = _interact_code(client, model, prompt, schema=schema)
+    test_data = json.loads(text)
     return [TestCase(**test) for test in test_data]
 
 
@@ -366,29 +293,13 @@ def refactor_code(
     client: genai.Client,
     code: str,
     goals: List[str],
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Refactor code to meet specific goals.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        code (str): The code to refactor
-        goals (List[str]): List of refactoring goals (e.g., ["improve performance", "add type hints"])
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        str: Refactored code
-    
-    Example:
-        >>> refactored = refactor_code(
-        ...     client, 
-        ...     old_code, 
-        ...     ["improve readability", "add error handling"]
-        ... )
     """
     goals_str = "\n".join(f"- {goal}" for goal in goals)
-    
+
     prompt = f"""Refactor the following Python code to meet these goals:
 
 {goals_str}
@@ -400,12 +311,7 @@ Original code:
 
 Provide the refactored code with comments explaining major changes."""
 
-    response = gemini_generate(client, label="code",
-        model=model,
-        contents=prompt,
-    )
-    
-    return response.text
+    return _interact_code(client, model, prompt)
 
 
 def convert_code(
@@ -413,23 +319,10 @@ def convert_code(
     code: str,
     source_lang: str,
     target_lang: str,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Convert code from one programming language to another.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        code (str): The code to convert
-        source_lang (str): Source programming language
-        target_lang (str): Target programming language
-        model (str, optional): Model to use. Defaults to "gemini-3.1-pro".
-    
-    Returns:
-        str: Converted code
-    
-    Example:
-        >>> js_code = convert_code(client, python_code, "python", "javascript")
     """
     prompt = f"""Convert the following {source_lang} code to {target_lang}:
 ```{source_lang}
@@ -438,12 +331,7 @@ def convert_code(
 
 Maintain the same functionality and structure while following {target_lang} best practices."""
 
-    response = gemini_generate(client, label="code",
-        model=model,
-        contents=prompt,
-    )
-    
-    return response.text
+    return _interact_code(client, model, prompt)
 
 
 def execute_code(
@@ -589,7 +477,7 @@ def validate_syntax(code: str, language: str = "python") -> Dict[str, Any]:
 def generate_and_execute(
     client: genai.Client,
     requirements: str,
-    model: str = "gemini-3.8-flash",
+    model: str = "gemini-4-hydrogen",
     auto_fix: bool = True,
     max_retries: int = 3
 ) -> Dict[str, Any]:
@@ -602,7 +490,7 @@ def generate_and_execute(
     Args:
         client (genai.Client): An initialized Gemini API client
         requirements (str): Natural language description of requirements
-        model (str, optional): Model to use. Defaults to "gemini-2.5-pro".
+        model (str, optional): Model to use. Defaults to "gemini-4-hydrogen".
         auto_fix (bool, optional): Automatically fix errors. Defaults to True.
         max_retries (int, optional): Maximum fix attempts. Defaults to 3.
     
@@ -643,11 +531,7 @@ Errors:
 
 Fix the code and provide only the corrected version."""
 
-            response = gemini_generate(client, label="code",
-                model=model,
-                contents=fix_prompt,
-            )
-            code = response.text
+            code = _interact_code(client, model, fix_prompt)
             attempts += 1
             continue
         
@@ -673,11 +557,7 @@ Error output:
 
 Fix the code and provide only the corrected version."""
 
-        response = gemini_generate(client, label="code",
-            model=model,
-            contents=fix_prompt,
-        )
-        code = response.text
+        code = _interact_code(client, model, fix_prompt)
         attempts += 1
     
     return {

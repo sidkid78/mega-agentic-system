@@ -9,7 +9,37 @@ from google import genai
 from google.genai import types
 from google.genai.errors import APIError
 
-from main import gemini_generate
+from main import (
+    extract_interaction_grounding,
+    extract_interaction_text,
+    gemini_interact,
+    usage_tracker,
+)
+
+
+def _interact_document(
+    client: genai.Client,
+    model: str,
+    prompt: str,
+    *,
+    system_instruction: Optional[str] = None,
+    temperature: Optional[float] = None,
+    schema: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Shared Interactions API helper for document operations."""
+    kwargs: Dict[str, Any] = {"model": model, "input": prompt}
+    if system_instruction:
+        kwargs["system_instruction"] = system_instruction
+    if temperature is not None:
+        kwargs["generation_config"] = {"temperature": temperature}
+    if schema is not None:
+        kwargs["response_format"] = {
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": schema,
+        }
+    interaction = gemini_interact(client, label="document", **kwargs)
+    return extract_interaction_text(interaction)
 
 
 # Fixed structured output schemas
@@ -45,32 +75,10 @@ def generate_document_content(
     style: Literal["technical", "casual", "formal", "academic", "creative"] = "formal",
     target_audience: str = "general",
     include_citations: bool = False,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Generate document content using AI based on a topic.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        topic (str): The topic or subject for the document
-        length (str, optional): Document length. Defaults to "medium".
-            Options: "short" (~500 words), "medium" (~1500 words), 
-                    "long" (~3000 words), "comprehensive" (~5000+ words)
-        style (str, optional): Writing style. Defaults to "formal".
-        target_audience (str, optional): Target audience description. Defaults to "general".
-        include_citations (bool, optional): Include citations. Defaults to False.
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        str: Generated markdown-formatted document content
-    
-    Example:
-        >>> content = generate_document_content(
-        ...     client,
-        ...     "The Future of Artificial Intelligence",
-        ...     length="long",
-        ...     style="academic"
-        ... )
     """
     length_guides = {
         "short": "approximately 500 words (2-3 pages)",
@@ -78,7 +86,7 @@ def generate_document_content(
         "long": "approximately 3,000 words (10-12 pages)",
         "comprehensive": "approximately 5,000+ words (15+ pages)"
     }
-    
+
     prompt = f"""Write a {style} document about: {topic}
 
 Requirements:
@@ -91,17 +99,16 @@ Requirements:
 
 Create a well-structured, informative, and engaging document."""
 
-    config = types.GenerateContentConfig(
-        system_instruction=f"You are an expert {style} writer creating high-quality documents for {target_audience} audiences."
-    )
     try:
-        response = gemini_generate(client, label="document",
-            model=model,
-            contents=prompt,
-            config=config
+        return _interact_document(
+            client,
+            model,
+            prompt,
+            system_instruction=(
+                f"You are an expert {style} writer creating high-quality documents "
+                f"for {target_audience} audiences."
+            ),
         )
-        return response.text
-    
     except APIError as e:
         print(f"API Error: {e.code} - {e.message}")
         raise
@@ -111,27 +118,10 @@ def generate_document_structured(
     client: genai.Client,
     topic: str,
     num_sections: int = 5,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> DocumentStructure:
     """
     Generate a structured document with explicit sections.
-    
-    Returns structured JSON with title, sections, keywords, and summary.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        topic (str): The topic for the document
-        num_sections (int, optional): Number of main sections. Defaults to 5.
-        model (str, optional): Model to use. Defaults to "gemini-3.8-flash".
-    
-    Returns:
-        DocumentStructure: Structured document data
-    
-    Example:
-        >>> doc = generate_document_structured(client, "Climate Change")
-        >>> for section in doc.sections:
-        ...     print(f"## {section.heading}")
-        ...     print(section.content)
     """
     prompt = f"""Create a structured document about: {topic}
 
@@ -144,16 +134,13 @@ Generate a document with:
 
 Format the output as structured JSON."""
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=DocumentStructure,
-        )
+    text = _interact_document(
+        client,
+        model,
+        prompt,
+        schema=DocumentStructure.model_json_schema(),
     )
-    
-    return DocumentStructure.model_validate_json(response.text)
+    return DocumentStructure.model_validate_json(text)
 
 
 def expand_document(
@@ -161,33 +148,15 @@ def expand_document(
     content: str,
     expansion_factor: float = 1.5,
     focus_areas: Optional[List[str]] = None,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Expand existing document content with more detail.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        content (str): The existing document content
-        expansion_factor (float, optional): How much to expand (1.5 = 50% longer). Defaults to 1.5.
-        focus_areas (List[str], optional): Specific areas to expand. Defaults to None.
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        str: Expanded document content
-    
-    Example:
-        >>> expanded = expand_document(
-        ...     client, 
-        ...     brief_content, 
-        ...     expansion_factor=2.0,
-        ...     focus_areas=["technical details", "examples"]
-        ... )
     """
     focus_instruction = ""
     if focus_areas:
         focus_instruction = f"\nFocus expansion on: {', '.join(focus_areas)}"
-    
+
     prompt = f"""Expand the following document by approximately {int((expansion_factor - 1) * 100)}%:
 
 {content}
@@ -197,76 +166,40 @@ def expand_document(
 Add more detail, examples, explanations, and depth while maintaining the original structure and style.
 Keep the same markdown formatting."""
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(temperature=0.5)
-    )
-    
-    return response.text
+    return _interact_document(client, model, prompt, temperature=0.5)
 
 
 def summarize_document(
     client: genai.Client,
     content: str,
     length: Literal["brief", "moderate", "detailed"] = "moderate",
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Generate a summary of document content.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        content (str): The document content to summarize
-        length (str, optional): Summary length. Defaults to "moderate".
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        str: Summary of the document
-    
-    Example:
-        >>> summary = summarize_document(client, long_document, length="brief")
     """
     length_guides = {
         "brief": "2-3 sentences",
         "moderate": "1-2 paragraphs",
         "detailed": "3-5 paragraphs"
     }
-    
+
     prompt = f"""Summarize the following document in {length_guides[length]}:
 
 {content}
 
 Capture the main points and key takeaways."""
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt
-    )
-    
-    return response.text
+    return _interact_document(client, model, prompt)
 
 
 def analyze_document(
     client: genai.Client,
     content: str,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> DocumentAnalysis:
     """
     Analyze document quality and provide insights.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        content (str): The document content to analyze
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        DocumentAnalysis: Structured analysis of the document
-    
-    Example:
-        >>> analysis = analyze_document(client, document_content)
-        >>> print(f"Readability: {analysis.readability_score}/10")
-        >>> print(f"Main topics: {analysis.main_topics}")
     """
     prompt = f"""Analyze the following document:
 
@@ -280,16 +213,13 @@ Provide:
 - Target audience description
 - Overall tone (formal, casual, technical, etc.)"""
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=DocumentAnalysis,
-        )
+    text = _interact_document(
+        client,
+        model,
+        prompt,
+        schema=DocumentAnalysis.model_json_schema(),
     )
-    
-    return DocumentAnalysis.model_validate_json(response.text)
+    return DocumentAnalysis.model_validate_json(text)
 
 
 def translate_document(
@@ -297,26 +227,13 @@ def translate_document(
     content: str,
     target_language: str,
     preserve_formatting: bool = True,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Translate document content to another language.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        content (str): The document content to translate
-        target_language (str): Target language (e.g., "Spanish", "French", "Japanese")
-        preserve_formatting (bool, optional): Keep markdown formatting. Defaults to True.
-        model (str, optional): Model to use. Defaults to "gemini-3.5-flash".
-    
-    Returns:
-        str: Translated document content
-    
-    Example:
-        >>> spanish_doc = translate_document(client, english_doc, "Spanish")
     """
     format_instruction = "Preserve all markdown formatting (headings, lists, code blocks, etc.)." if preserve_formatting else ""
-    
+
     prompt = f"""Translate the following document to {target_language}:
 
 {content}
@@ -324,41 +241,20 @@ def translate_document(
 {format_instruction}
 Maintain the document's tone and style."""
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt
-    )
-    
-    return response.text
+    return _interact_document(client, model, prompt)
 
 
 def improve_document(
     client: genai.Client,
     content: str,
     improvements: List[str],
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
     Improve document based on specific criteria.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        content (str): The document content to improve
-        improvements (List[str]): List of improvements to make
-        model (str, optional): Model to use. Defaults to "gemini-2.5-pro".
-    
-    Returns:
-        str: Improved document content
-    
-    Example:
-        >>> improved = improve_document(
-        ...     client,
-        ...     draft,
-        ...     ["improve readability", "add more examples", "strengthen conclusion"]
-        ... )
     """
     improvements_str = "\n".join(f"- {imp}" for imp in improvements)
-    
+
     prompt = f"""Improve the following document based on these criteria:
 
 {improvements_str}
@@ -368,37 +264,17 @@ Original document:
 
 Provide the improved version while maintaining the overall structure and message."""
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt,
-    )
-    
-    return response.text
+    return _interact_document(client, model, prompt)
 
 
 def generate_with_research(
     client: genai.Client,
     topic: str,
     use_grounding: bool = True,
-    model: str = "gemini-3.8-flash"
+    model: str = "gemini-4-hydrogen"
 ) -> str:
     """
-    Generate document with web research for accuracy.
-    
-    Args:
-        client (genai.Client): An initialized Gemini API client
-        topic (str): The topic to research and write about
-        use_grounding (bool, optional): Use Google Search grounding. Defaults to True.
-        model (str, optional): Model to use. Defaults to "gemini-2.5-pro".
-    
-    Returns:
-        str: Research-backed document content
-    
-    Example:
-        >>> doc = generate_with_research(
-        ...     client,
-        ...     "Latest developments in quantum computing 2024"
-        ... )
+    Generate document with web research for accuracy via Interactions API.
     """
     prompt = f"""Write a well-researched document about: {topic}
 
@@ -410,29 +286,23 @@ Use current, factual information. Include:
 
 Format in markdown with proper headings."""
 
-    config = types.GenerateContentConfig(
-    )
-    
-    # Add Google Search grounding if requested
+    kwargs: Dict[str, Any] = {"model": model, "input": prompt}
     if use_grounding:
-        config.tools = [{"google_search": {}}]
+        kwargs["tools"] = [{"type": "google_search"}]
 
-    response = gemini_generate(client, label="document",
-        model=model,
-        contents=prompt,
-        config=config
-    )
-    
-    # Include grounding metadata if available
-    result = response.text
-    
-    if hasattr(response.candidates[0], 'grounding_metadata') and response.candidates[0].grounding_metadata:
+    interaction = gemini_interact(client, label="document", **kwargs)
+    result = extract_interaction_text(interaction)
+
+    search_queries, sources = extract_interaction_grounding(interaction)
+    if search_queries or sources:
         result += "\n\n---\n\n### Sources\n\n"
         result += "This document was generated using web search grounding.\n\n"
-        
-        if response.candidates[0].grounding_metadata.web_search_queries:
-            result += f"Search queries used: {', '.join(response.candidates[0].grounding_metadata.web_search_queries)}\n"
-    
+        if search_queries:
+            result += f"Search queries used: {', '.join(search_queries)}\n\n"
+        for src in sources:
+            label = src.get("title") or src["url"]
+            result += f"- [{label}]({src['url']})\n"
+
     return result
 
 
@@ -928,6 +798,10 @@ def transcribe_audio(
             ],
             generation_config={"transcription_config": transcription_config},
         )
+        try:
+            usage_tracker.record(model, interaction, label="document")
+        except Exception:
+            pass
     finally:
         # Uploaded files expire on their own, but don't leave them lying around.
         try:

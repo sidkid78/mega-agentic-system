@@ -33,11 +33,14 @@ from google import genai
 from google.genai import types
 
 try:
-    from main import DEFAULT_MODEL, COMPLEX_MODEL, LITE_MODEL
+    from main import DEFAULT_MODEL, COMPLEX_MODEL, LITE_MODEL, extract_interaction_text
 except ImportError:  # standalone use without the API server package
-    DEFAULT_MODEL = "gemini-3.5-flash"
-    COMPLEX_MODEL = "gemini-3.1-pro-preview"
-    LITE_MODEL = "gemini-3.1-flash-lite"
+    DEFAULT_MODEL = "gemini-4-hydrogen"
+    COMPLEX_MODEL = "gemini-4-carbon"
+    LITE_MODEL = "gemini-3.5-flash-lite"
+
+    def extract_interaction_text(interaction: Any) -> str:
+        return getattr(interaction, "output_text", None) or ""
 
 try:
     from rich.console import Console as _RichConsole
@@ -651,25 +654,31 @@ class MegaAgenticSystem:
         thinking: bool = False,
         json_schema: bool = False,
     ) -> str:
-        """Single LLM call with error handling.
+        """Single LLM call via Interactions API with error handling.
 
-        thinking=True leaves the model's thinking budget at its default, for
-        the reasoning-heavy steps (decomposition, critique, synthesis, scoring).
-        Everything else keeps budget=0 for speed.
+        thinking=True uses 'low' thinking_level for reasoning-heavy steps
+        (decomposition, critique, synthesis, scoring). Everything else uses
+        'minimal' for speed.
         """
         try:
-            kwargs: Dict[str, Any] = {"system_instruction": system or None}
-            if not thinking:
-                kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            target_model = model or DEFAULT_MODEL
+            kwargs: Dict[str, Any] = {
+                "model": target_model,
+                "input": prompt,
+                "generation_config": {
+                    "thinking_level": "low" if thinking else "minimal",
+                },
+            }
+            if system:
+                kwargs["system_instruction"] = system
             if json_schema:
-                kwargs["response_mime_type"] = "application/json"
-            response = self.client.models.generate_content(
-                model=model or DEFAULT_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(**kwargs),
-            )
-            self._record_usage(model or DEFAULT_MODEL, response)
-            return response.text or ""
+                kwargs["response_format"] = {
+                    "type": "text",
+                    "mime_type": "application/json",
+                }
+            interaction = self.client.interactions.create(**kwargs)
+            self._record_usage(target_model, interaction)
+            return extract_interaction_text(interaction)
         except Exception as exc:
             logger.warning(f"Model call failed: {exc}")
             return f"[Unable to generate response: {exc}]"

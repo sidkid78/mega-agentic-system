@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select"
 import { apiClient } from "@/lib/api"
 import { apiKeyHeader } from "@/lib/api-key"
+import { fitImagesToPayload, readJsonResponse } from "@/lib/image-payload"
 import {
   IMAGE_MODEL_OPTIONS,
   MAX_REFERENCE_IMAGES,
@@ -259,7 +260,9 @@ export default function ImagesPage() {
         body: JSON.stringify({
           prompt: promptText,
           model: nbModel,
-          images: imgs,
+          // Full-size uploads (or a 4K result resent on refine) can exceed the
+          // host's request-body cap, which answers with a non-JSON 413.
+          images: await fitImagesToPayload(imgs),
           videoUrl:
             !isRefine && nbMode === "video" && nbHasVideoInput ? nbVideoUrl.trim() : undefined,
           // A refine keeps the shape of the image it is editing.
@@ -272,8 +275,12 @@ export default function ImagesPage() {
           previousInteractionId,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Generation failed")
+      const data = await readJsonResponse<{
+        blocks?: OutputBlock[]
+        searchSuggestions?: string[]
+        interactionId?: string | null
+        usedSearch?: boolean
+      }>(res)
       setNbBlocks(data.blocks ?? [])
       setNbSuggestions(data.searchSuggestions ?? [])
       setNbInteractionId(data.interactionId ?? null)

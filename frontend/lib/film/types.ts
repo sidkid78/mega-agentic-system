@@ -75,7 +75,7 @@ export interface FilmProject {
 /** Max storyboard cards per scene — one Omni reference image each. */
 export const MAX_SHOTS_PER_SCENE = 6
 
-export const FILM_TEXT_MODEL = "gemini-3.8-flash"
+export const FILM_TEXT_MODEL = "gemini-4-hydrogen"
 
 export function newId(): string {
     return Math.random().toString(36).slice(2, 10)

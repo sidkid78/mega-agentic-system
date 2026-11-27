@@ -10,25 +10,27 @@ import json
 def create_client() -> genai.Client:
     return genai.Client(api_key=os.environ.get('GEMINI_API_KEY'))
 
-DEFAULT_MODEL = "gemini-3.8-flash"
-COMPLEX_MODEL = "gemini-3.1-pro-preview"
+DEFAULT_MODEL = "gemini-4-hydrogen"
+COMPLEX_MODEL = "gemini-4-carbon"     # most intelligent, long-horizon agentic work ($2/$10)
+FRONTIER_MODEL = "gemini-4-neon"      # frontier-level, fast end-to-end ($3/$15)
 LITE_MODEL = "gemini-3.5-flash-lite"
 EMBEDDING_MODEL = "gemini-embedding-001"
 
 # ============================================================================
 # TOKEN USAGE TRACKING
 # ============================================================================
-# A single, thread-safe accumulator plus a drop-in wrapper around
-# generate_content. Route calls through `gemini_generate()` and every request's
-# token usage is captured automatically, attributed to a label (feature name or
-# task id) via a contextvar so callers don't have to thread it through manually.
+# A single, thread-safe accumulator plus drop-in wrappers around
+# `interactions.create` and `generate_content`. Route calls through
+# `gemini_interact()` or `gemini_generate()` and every request's token usage is
+# captured automatically, attributed to a label (feature name or task id) via
+# a contextvar so callers don't have to thread it through manually.
 
 # Attribution label for the current context (set per-task / per-request).
 _usage_label: ContextVar[str] = ContextVar("_usage_label", default="uncategorized")
 
 
 def set_usage_label(label: str):
-    """Set the token-attribution label for gemini_generate() calls in this context.
+    """Set the token-attribution label for gemini_interact()/gemini_generate() calls.
 
     Returns the contextvars Token so callers may reset it if desired.
     """
@@ -38,8 +40,26 @@ def set_usage_label(label: str):
 def extract_usage(response: Any) -> Tuple[int, int, int, int, int]:
     """Pull (prompt, output, thoughts, cached, total) token counts from a response.
 
-    Tolerates missing/None fields and older/newer response shapes.
+    Supports both Interactions API objects (`response.usage` with
+    `total_input_tokens`, `total_output_tokens`, `total_thought_tokens`,
+    `total_cached_tokens`, `total_tokens`) and legacy `GenerateContentResponse`
+    objects (`response.usage_metadata`).
     """
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        prompt = (
+            getattr(usage, "total_input_tokens", 0)
+            or getattr(usage, "initial_input_tokens", 0)
+            or 0
+        )
+        output = getattr(usage, "total_output_tokens", 0) or 0
+        thoughts = getattr(usage, "total_thought_tokens", 0) or 0
+        cached = getattr(usage, "total_cached_tokens", 0) or 0
+        total = getattr(usage, "total_tokens", 0) or 0
+        if not total:
+            total = prompt + output + thoughts
+        return (prompt, output, thoughts, cached, total)
+
     um = getattr(response, "usage_metadata", None)
     if not um:
         return (0, 0, 0, 0, 0)
@@ -137,6 +157,84 @@ def gemini_generate(
     except Exception:
         pass
     return response
+
+
+def gemini_interact(
+    client: genai.Client,
+    *,
+    label: Optional[str] = None,
+    **kwargs: Any,
+) -> Any:
+    """Wrapper around client.interactions.create that records token usage.
+
+    For streaming calls (`stream=True`), the caller should record usage from the
+    terminal `interaction.completed` SSE event if needed.
+    """
+    interaction = client.interactions.create(**kwargs)
+    if not kwargs.get("stream"):
+        model_name = str(kwargs.get("model") or kwargs.get("agent") or "unknown")
+        try:
+            usage_tracker.record(model_name, interaction, label=label)
+        except Exception:
+            pass
+    return interaction
+
+
+def extract_interaction_text(interaction: Any) -> str:
+    """Extract concatenated model text output from an Interactions API response."""
+    output_text = getattr(interaction, "output_text", None)
+    if isinstance(output_text, str) and output_text:
+        return output_text
+
+    parts: list[str] = []
+    for step in getattr(interaction, "steps", None) or []:
+        step_type = getattr(step, "type", None) or (step.get("type") if isinstance(step, dict) else None)
+        if step_type != "model_output":
+            continue
+        content = getattr(step, "content", None) or (step.get("content") if isinstance(step, dict) else None) or []
+        for block in content:
+            b_type = getattr(block, "type", None) or (block.get("type") if isinstance(block, dict) else None)
+            if b_type == "text":
+                text = getattr(block, "text", None) if not isinstance(block, dict) else block.get("text")
+                if text:
+                    parts.append(text)
+    return "".join(parts)
+
+
+def extract_interaction_grounding(interaction: Any) -> Tuple[list[str], list[dict[str, str]]]:
+    """Extract (search_queries, citation_sources) from an Interactions response."""
+    search_queries: list[str] = []
+    seen_queries: set[str] = set()
+    sources: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    for step in getattr(interaction, "steps", None) or []:
+        step_type = getattr(step, "type", None) or (step.get("type") if isinstance(step, dict) else None)
+        if step_type == "google_search_call":
+            args = getattr(step, "arguments", None) if not isinstance(step, dict) else step.get("arguments")
+            queries = (getattr(args, "queries", None) if not isinstance(args, dict) else args.get("queries")) or []
+            for q in queries:
+                if q and q not in seen_queries:
+                    seen_queries.add(q)
+                    search_queries.append(q)
+        elif step_type == "model_output":
+            content = getattr(step, "content", None) or (step.get("content") if isinstance(step, dict) else None) or []
+            for block in content:
+                annotations = (
+                    getattr(block, "annotations", None)
+                    if not isinstance(block, dict)
+                    else block.get("annotations")
+                ) or []
+                for ann in annotations:
+                    ann_type = getattr(ann, "type", None) or (ann.get("type") if isinstance(ann, dict) else None)
+                    if ann_type == "url_citation":
+                        url = (getattr(ann, "url", None) if not isinstance(ann, dict) else ann.get("url")) or ""
+                        title = (getattr(ann, "title", None) if not isinstance(ann, dict) else ann.get("title")) or ""
+                        if url and url not in seen_urls:
+                            seen_urls.add(url)
+                            sources.append({"title": title, "url": url})
+
+    return search_queries, sources
 
 
 def count_tokens(client: genai.Client, model: str, contents: Any) -> int:
@@ -472,8 +570,8 @@ def search_google_maps(
     }
 
 
-def research_with_grounding(query: str, client=None) -> dict:
-    """Use Google Search Grounding for up-to-date information"""
+def research_with_grounding(query: str, client=None, model: str = DEFAULT_MODEL) -> dict:
+    """Use Google Search Grounding (and URL Context when URLs appear) via Interactions API."""
     # Only close a client we created. The ResearchAssistant binds this tool to
     # its own long-lived, per-key client: closing that killed the whole chat
     # session, and every later message failed with "Cannot send a request, as
@@ -481,35 +579,21 @@ def research_with_grounding(query: str, client=None) -> dict:
     own_client = client is None
     client = client or create_client()
     try:
-        response = gemini_generate(
+        tools = [{"type": "google_search"}]
+        if "http://" in query or "https://" in query:
+            tools.append({"type": "url_context"})
+
+        interaction = gemini_interact(
             client,
-            DEFAULT_MODEL,
-            query,
-            types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())]
-            ),
             label="research_grounded",
+            model=model,
+            input=query,
+            tools=tools,
         )
 
-        # Extract grounding metadata if available
-        sources = []
-        search_queries = []
-        try:
-            grounding_meta = response.candidates[0].grounding_metadata
-            if grounding_meta:
-                for chunk in (grounding_meta.grounding_chunks or []):
-                    if chunk.web:
-                        sources.append({
-                            'title': chunk.web.title or '',
-                            'url': chunk.web.uri or '',
-                        })
-                for sq in (grounding_meta.web_search_queries or []):
-                    search_queries.append(sq)
-        except Exception:
-            pass
-
+        search_queries, sources = extract_interaction_grounding(interaction)
         return {
-            'answer': response.text,
+            'answer': extract_interaction_text(interaction),
             'search_queries': search_queries,
             'sources': sources,
         }
