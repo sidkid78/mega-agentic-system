@@ -56,6 +56,20 @@ const VOICES = [
     "Callirrhoe", "Autonoe", "Enceladus", "Achird", "Sulafat", "Vindemiatrix",
 ]
 
+/** Mirrors LIVE_MODELS in backend/api_server.py. */
+const LIVE_MODELS = [
+    { id: "gemini-3.8-live", label: "3.8 Live (low latency)" },
+    { id: "gemini-3.8-live-extended-thinking", label: "3.8 Live Extended Thinking (deeper reasoning)" },
+] as const
+
+/** Extended Thinking needs one of these; plain 3.8 Live takes none. */
+const THINKING_MODEL = "gemini-3.8-live-extended-thinking"
+const THINKING_LEVELS = [
+    { id: "low", label: "Low (faster replies)" },
+    { id: "medium", label: "Medium" },
+    { id: "high", label: "High (most reasoning)" },
+] as const
+
 const INPUT_RATE = 16000
 const OUTPUT_RATE = 24000
 
@@ -64,6 +78,8 @@ interface TranscriptTurn { role: "user" | "model"; text: string }
 
 export function GeminiLive() {
     const [status, setStatus] = useState<Status>("idle")
+    const [model, setModel] = useState<string>(LIVE_MODELS[0].id)
+    const [thinking, setThinking] = useState<string>("medium")
     const [voice, setVoice] = useState("Puck")
     const [system, setSystem] = useState("")
     const [micMuted, setMicMuted] = useState(false)
@@ -173,7 +189,12 @@ export function GeminiLive() {
             // Output context pinned to the model's 24 kHz.
             outputCtxRef.current = new AudioContext({ sampleRate: OUTPUT_RATE })
 
-            const ws = new WebSocket(apiClient.getLiveWsUrl({ voice, system: system.trim() }))
+            const ws = new WebSocket(apiClient.getLiveWsUrl({
+                model,
+                voice,
+                system: system.trim(),
+                thinking: model === THINKING_MODEL ? thinking : undefined,
+            }))
             ws.binaryType = "arraybuffer"
             wsRef.current = ws
 
@@ -251,7 +272,7 @@ export function GeminiLive() {
             teardown()
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [voice, system, playChunk, clearPlayback, appendTranscript, teardown])
+    }, [model, thinking, voice, system, playChunk, clearPlayback, appendTranscript, teardown])
 
     const stop = useCallback(() => {
         setStatus("idle")
@@ -281,6 +302,34 @@ export function GeminiLive() {
                 {/* Config (locked while a session is running) */}
                 <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
+                        <label className="text-sm font-medium">Model</label>
+                        <Select value={model} onValueChange={setModel} disabled={isLive || isConnecting}>
+                            <SelectTrigger>
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {LIVE_MODELS.map((m) => (
+                                    <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    {model === THINKING_MODEL && (
+                        <div className="space-y-2">
+                            <label className="text-sm font-medium">Thinking level</label>
+                            <Select value={thinking} onValueChange={setThinking} disabled={isLive || isConnecting}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {THINKING_LEVELS.map((t) => (
+                                        <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+                    <div className="space-y-2">
                         <label className="text-sm font-medium">Voice</label>
                         <Select value={voice} onValueChange={setVoice} disabled={isLive || isConnecting}>
                             <SelectTrigger>
@@ -293,7 +342,7 @@ export function GeminiLive() {
                             </SelectContent>
                         </Select>
                     </div>
-                    <div className="space-y-2">
+                    <div className="space-y-2 md:col-span-2">
                         <label className="text-sm font-medium">Persona / system instruction (optional)</label>
                         <Textarea
                             placeholder="e.g. You are a friendly Spanish tutor. Keep replies short."

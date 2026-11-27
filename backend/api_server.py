@@ -197,6 +197,7 @@ from speech_generation import (
 from csv_data_completion_tool import analyze_missing_data
 from build_scout_plan import ScoutPlanBuildOrchestrator
 from google import genai
+from google.genai import types
 from PIL import Image
 
 # Initialize FastAPI app
@@ -2492,7 +2493,17 @@ def speech_delete_voice_endpoint(voice_id: str, ai_client: genai.Client = Depend
 # GEMINI LIVE — real-time voice conversation (Live API over WebSocket)
 # ============================================================================
 
-LIVE_MODEL = "gemini-3.1-flash-live-preview"
+# gemini-3.1-flash-live-preview is superseded by the stable 3.8 Live models.
+LIVE_MODELS = {
+    "gemini-3.8-live": "3.8 Live (low latency)",
+    "gemini-3.8-live-extended-thinking": "3.8 Live Extended Thinking (deeper reasoning)",
+}
+LIVE_MODEL = "gemini-3.8-live"
+# Extended Thinking refuses to connect without a thinking level and rejects
+# "minimal"; plain 3.8 Live rejects any thinking config at all.
+LIVE_THINKING_MODELS = {"gemini-3.8-live-extended-thinking"}
+LIVE_THINKING_LEVELS = {"low", "medium", "high"}
+DEFAULT_LIVE_THINKING_LEVEL = "medium"
 DEFAULT_LIVE_VOICE = "Puck"
 
 
@@ -2502,6 +2513,10 @@ def speech_live_metadata_endpoint():
     return {
         "success": True,
         "model": LIVE_MODEL,
+        "models": [{"id": model_id, "label": label} for model_id, label in LIVE_MODELS.items()],
+        "thinking_models": sorted(LIVE_THINKING_MODELS),
+        "thinking_levels": ["low", "medium", "high"],
+        "default_thinking_level": DEFAULT_LIVE_THINKING_LEVEL,
         "default_voice": DEFAULT_LIVE_VOICE,
         "voices": [{"name": name, "description": desc} for name, desc in TTS_VOICES.items()],
         "input_sample_rate": 16000,
@@ -2513,7 +2528,9 @@ def speech_live_metadata_endpoint():
 async def speech_live_ws(websocket: WebSocket):
     """Bridge a browser WebSocket to a Gemini Live voice session (BYOK).
 
-    Query params: key (required), voice, system (optional system instruction).
+    Query params: key (required), model (one of LIVE_MODELS), voice,
+    system (optional system instruction), thinking (low|medium|high; used only
+    by models in LIVE_THINKING_MODELS).
 
     Browser -> server:
       binary frames : raw PCM audio (16 kHz, 16-bit, mono, little-endian) mic input
@@ -2548,6 +2565,9 @@ async def speech_live_ws(websocket: WebSocket):
     if voice not in TTS_VOICES:
         voice = DEFAULT_LIVE_VOICE
     system_instruction = (websocket.query_params.get("system") or "").strip()
+    model = (websocket.query_params.get("model") or LIVE_MODEL).strip()
+    if model not in LIVE_MODELS:
+        model = LIVE_MODEL
 
     config = types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
@@ -2561,12 +2581,17 @@ async def speech_live_ws(websocket: WebSocket):
     )
     if system_instruction:
         config.system_instruction = types.Content(parts=[types.Part(text=system_instruction)])
+    if model in LIVE_THINKING_MODELS:
+        thinking = (websocket.query_params.get("thinking") or "").strip().lower()
+        if thinking not in LIVE_THINKING_LEVELS:
+            thinking = DEFAULT_LIVE_THINKING_LEVEL
+        config.thinking_config = types.ThinkingConfig(thinking_level=thinking.upper())
 
     client = genai.Client(api_key=byok_key)
 
     try:
-        async with client.aio.live.connect(model=LIVE_MODEL, config=config) as session:
-            await send_json({"type": "ready", "voice": voice, "model": LIVE_MODEL})
+        async with client.aio.live.connect(model=model, config=config) as session:
+            await send_json({"type": "ready", "voice": voice, "model": model})
 
             async def pump_from_gemini():
                 """Forward model audio + transcripts from Gemini to the browser."""

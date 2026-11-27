@@ -932,11 +932,13 @@ class ApiClient {
    * WebSocket URL for the Gemini Live voice bridge (http(s) -> ws(s)).
    * BYOK: the key rides as a query param (browsers can't set WS headers).
    */
-  getLiveWsUrl(opts: { voice?: string; system?: string } = {}): string {
+  getLiveWsUrl(opts: { model?: string; voice?: string; system?: string; thinking?: string } = {}): string {
     const base = this.baseUrl.replace(/^http/, "ws");
     const params = new URLSearchParams({ key: getApiKey() });
+    if (opts.model) params.set("model", opts.model);
     if (opts.voice) params.set("voice", opts.voice);
     if (opts.system) params.set("system", opts.system);
+    if (opts.thinking) params.set("thinking", opts.thinking);
     return `${base}/speech/live/ws?${params.toString()}`;
   }
 
@@ -944,6 +946,10 @@ class ApiClient {
   async getLiveMetadata(): Promise<{
     success: boolean;
     model: string;
+    models: Array<{ id: string; label: string }>;
+    thinking_models: string[];
+    thinking_levels: string[];
+    default_thinking_level: string;
     default_voice: string;
     voices: Array<{ name: string; description: string }>;
     input_sample_rate: number;
