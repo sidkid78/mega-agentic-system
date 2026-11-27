@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .harness import AgentHarness, TeamSpec, WorkerSpec
 from .orchestrator import ORCHESTRATOR_MODEL, PLANNER_THINKING, get_default_client
+from genai_docs import reset_topic, set_topic, with_genai_docs
 
 logger = logging.getLogger("MegaAgenticSystem")
 
@@ -91,6 +92,7 @@ async def plan_teams(
         model=ORCHESTRATOR_MODEL,
         input=PLANNING_PROMPT.format(goal=goal),
         response_format={"type": "text", "mime_type": "application/json"},
+        **({"system_instruction": docs} if (docs := with_genai_docs(None, goal)) else {}),
         # Without this the Pro model plans at its own default, which put
         # team planning alone at tens of seconds.
         generation_config={"thinking_level": PLANNER_THINKING},
@@ -189,6 +191,8 @@ async def run_multi_team(
 ) -> Dict[str, Any]:
     """Plan teams for this goal, run them, and return the report plus files."""
     workspace = Path(tempfile.mkdtemp(prefix="orch5_"))
+    # Every agent under this run sees current Gemini docs if the goal is about Gemini.
+    topic = set_topic(goal)
     try:
         team_specs = await plan_teams(goal, client=client, on_event=on_event)
 
@@ -226,4 +230,5 @@ async def run_multi_team(
             "tasks": list(harness.registry.tasks.values()),
         }
     finally:
+        reset_topic(topic)
         shutil.rmtree(workspace, ignore_errors=True)

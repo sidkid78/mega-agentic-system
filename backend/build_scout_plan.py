@@ -6,6 +6,7 @@ import json
 import time
 
 from assistant_stream import build_function_result, dispatch_tool
+from genai_docs import reset_topic, set_topic, with_genai_docs
 from main import (
     COMPLEX_MODEL,
     DEFAULT_MODEL,
@@ -190,7 +191,7 @@ def _run_tool_loop(
         if prev_id:
             kwargs["previous_interaction_id"] = prev_id
         else:
-            kwargs["system_instruction"] = system_instruction
+            kwargs["system_instruction"] = with_genai_docs(system_instruction)
         if temperature is not None:
             kwargs["generation_config"] = {"temperature": temperature}
 
@@ -288,7 +289,7 @@ Exploration Findings:
 {exploration_findings}
 
 Convert these findings into a structured list of relevant files.""",
-            system_instruction=structuring_instruction,
+            system_instruction=with_genai_docs(structuring_instruction),
             response_format={
                 "type": "text",
                 "mime_type": "application/json",
@@ -385,7 +386,7 @@ Think like an architect creating a blueprint - every detail matters."""
 
 Create a detailed execution plan with specific steps to fulfill this request.
 Consider the files identified by the scout and create a logical sequence of modifications.""",
-            system_instruction=system_instruction,
+            system_instruction=with_genai_docs(system_instruction),
             response_format={
                 "type": "text",
                 "mime_type": "application/json",
@@ -550,7 +551,15 @@ class ScoutPlanBuildOrchestrator:
         self.planner = PlannerAgent(self.client, model=COMPLEX_MODEL)
         self.builder = BuilderAgent(self.client, model=DEFAULT_MODEL)
         
-    def execute(
+    def execute(self, user_request: str, *args, **kwargs) -> dict:
+        """Run the workflow with current Gemini docs in scope when the request is about Gemini."""
+        token = set_topic(user_request)
+        try:
+            return self._execute(user_request, *args, **kwargs)
+        finally:
+            reset_topic(token)
+
+    def _execute(
         self, 
         user_request: str,
         codebase_root: str = ".",

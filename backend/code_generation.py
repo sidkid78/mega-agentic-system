@@ -25,6 +25,7 @@ def _interact_code(
 ) -> str:
     """Shared Interactions API helper for non-streaming code operations."""
     kwargs: Dict[str, Any] = {"model": model, "input": prompt}
+    system_instruction = with_genai_docs(system_instruction, prompt)
     if system_instruction:
         kwargs["system_instruction"] = system_instruction
 

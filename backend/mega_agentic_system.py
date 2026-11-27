@@ -37,6 +37,12 @@ try:
 except ImportError:  # standalone use without the API server package
     gemini_decide = None
 
+try:
+    from genai_docs import docs_block_for as _genai_docs_for
+except ImportError:  # standalone use without the backend package
+    def _genai_docs_for(text: str) -> str:
+        return ""
+
     DEFAULT_MODEL = "gemini-4-hydrogen"
     COMPLEX_MODEL = "gemini-4-carbon"
     LITE_MODEL = "gemini-3.5-flash-lite"
@@ -243,6 +249,9 @@ class MegaAgenticSystem:
         # BYOK: with no key this instance is metadata-only (metrics/modes). Task
         # execution always uses an instance built with the caller's key.
         self.client = genai.Client(api_key=api_key) if api_key else None
+        # Current Gemini docs, set per execute() when the task is about Gemini.
+        # An attribute, not a ContextVar: modes fan out over thread pools.
+        self._genai_docs = ""
 
         # Per-execution token accumulators (reset at the start of each execute()).
         self._run_prompt_tokens = 0
@@ -295,6 +304,7 @@ class MegaAgenticSystem:
         start_time = time.time()
 
         # Reset per-run accumulators so this result reflects only this task.
+        self._genai_docs = _genai_docs_for(task.description)
         self._run_prompt_tokens = 0
         self._run_output_tokens = 0
         self._run_total_tokens = 0
@@ -673,6 +683,8 @@ class MegaAgenticSystem:
                     "thinking_level": "low" if thinking else lightest,
                 },
             }
+            if self._genai_docs:
+                system = f"{self._genai_docs}\n\n{system}" if system else self._genai_docs
             if system:
                 kwargs["system_instruction"] = system
             if json_schema:

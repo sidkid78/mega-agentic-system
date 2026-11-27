@@ -29,6 +29,8 @@ from typing import Optional, Callable, Any
 from google import genai
 from google.genai import types
 
+from genai_docs import with_genai_docs
+
 # ─── Client ──────────────────────────────────────────────────────────────────
 # Built lazily so importing this module never requires a key. Under BYOK the
 # API server injects the caller's client via AgentConfig.client and this
@@ -436,7 +438,8 @@ class Agent:
         _started = time.time()
         self._emit(kind="agent_start", phase=f"{self.cfg.role} starting", prompt=message)
 
-        system = self._build_system_prompt()
+        # Current Gemini docs when this agent's message or the run's goal is about Gemini.
+        system = with_genai_docs(self._build_system_prompt(), message)
         thinking_level = WORKER_THINKING if self.cfg.role == "worker" else PLANNER_THINKING
         tools = self._get_tools()
         pending_input: Any = message

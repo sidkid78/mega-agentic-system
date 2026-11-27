@@ -26,6 +26,7 @@ from enum import Enum
 import json
 import asyncio
 import logging
+import time
 from datetime import datetime
 import uuid
 
@@ -221,6 +222,39 @@ mega_system: Optional[MegaAgenticSystem] = None
 
 # In-memory task storage (in production, use a database)
 task_store: Dict[str, Dict[str, Any]] = {}
+
+# task_store is the live working copy; task_persistence mirrors it to Supabase
+# (public.mega_tasks) so results survive Render restarts. No-op without env.
+from task_persistence import task_persistence
+
+_last_persist: Dict[str, float] = {}
+_PERSIST_INTERVAL_S = 3.0
+
+
+def _persist_task(task_id: str, *, throttle: bool = False) -> None:
+    """Mirror a task record to Supabase. `throttle` caps mid-run saves (one per
+    few seconds) since every agent event would otherwise reserialize the record."""
+    entry = task_store.get(task_id)
+    if entry is None:
+        return
+    if throttle:
+        now = time.monotonic()
+        if now - _last_persist.get(task_id, 0.0) < _PERSIST_INTERVAL_S:
+            return
+        _last_persist[task_id] = now
+    else:
+        _last_persist.pop(task_id, None)
+    task_persistence.save(task_id, entry, kind=entry.get("kind", "task"))
+
+
+def _get_task_record(task_id: str) -> Optional[Dict[str, Any]]:
+    """Live record from memory, else the persisted one (after a restart)."""
+    entry = task_store.get(task_id)
+    if entry is None:
+        entry = task_persistence.load(task_id)
+        if entry is not None:
+            task_store[task_id] = entry
+    return entry
 
 # Global research platform (per-request Gemini clients are built via BYOK below)
 research_platform: Optional[AIResearchPlatform] = None
@@ -562,7 +596,10 @@ async def shutdown_event():
             print("💾 System state saved")
         except Exception as e:
             print(f"⚠️ Failed to save state: {e}")
-    
+
+    # Send any queued task writes before the process exits (Render restarts).
+    task_persistence.flush(timeout=5.0)
+
     # Clean up resources to prevent shutdown warnings
     cleanup_resources()
 
@@ -677,6 +714,7 @@ def create_task(task_data: TaskCreate, background_tasks: BackgroundTasks,
         "agents": [],
         "events": [],
     }
+    _persist_task(task_id)
     
     # Execute in background (carries the caller's key — BYOK)
     background_tasks.add_task(execute_task_background, task_id, task, gemini_key)
@@ -708,6 +746,7 @@ async def execute_task_background(task_id: str, task: Task, gemini_key: str):
     try:
         # Update status
         task_store[task_id]["status"] = ExecutionStatus.RUNNING
+        _persist_task(task_id)
 
         # Attribute all token usage during this run to the task id.
         set_usage_label(f"task:{task_id}")
@@ -722,6 +761,7 @@ async def execute_task_background(task_id: str, task: Task, gemini_key: str):
             entry = task_store.get(task_id)
             if entry is not None:
                 entry["events"].append(event.to_dict())
+                _persist_task(task_id, throttle=True)
         system.event_sink = _on_event
 
         result: ExecutionResult = system.execute(task)
@@ -799,30 +839,31 @@ async def execute_task_background(task_id: str, task: Task, gemini_key: str):
         # Always detach handler
         mega_logger.removeHandler(log_handler)
         root_logger.removeHandler(log_handler)
+        _persist_task(task_id)
 
 
 @app.get("/tasks/{task_id}/logs")
 def get_task_logs(task_id: str):
     """Get structured execution logs and agent cards for a task."""
-    if task_id not in task_store:
+    entry = _get_task_record(task_id)
+    if entry is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return {
         "task_id": task_id,
-        "logs": task_store[task_id].get("logs", []),
-        "agents": task_store[task_id].get("agents", []),
-        "events": task_store[task_id].get("events", []),
-        "outputs": task_store[task_id].get("outputs", []),
-        "status": task_store[task_id]["status"],
+        "logs": entry.get("logs", []),
+        "agents": entry.get("agents", []),
+        "events": entry.get("events", []),
+        "outputs": entry.get("outputs", []),
+        "status": entry["status"],
     }
 
 
 @app.get("/tasks/{task_id}", response_model=TaskResponse)
 def get_task(task_id: str):
     """Get task status and results."""
-    if task_id not in task_store:
+    task_data = _get_task_record(task_id)
+    if task_data is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    
-    task_data = task_store[task_id]
     
     return TaskResponse(
         task_id=task_data["task_id"],
@@ -847,8 +888,14 @@ def get_task(task_id: str):
 
 @app.get("/tasks", response_model=List[TaskResponse])
 def list_tasks(limit: int = 50, offset: int = 0):
-    """List all tasks."""
-    tasks = list(task_store.values())[offset:offset+limit]
+    """List tasks, newest first. Reads Supabase when persistence is on, so
+    history survives restarts; the live in-memory copy wins for running tasks."""
+    tasks = task_persistence.list(limit, offset)
+    if tasks is None:
+        tasks = sorted(task_store.values(), key=lambda t: t.get("created_at") or "", reverse=True)
+        tasks = tasks[offset:offset + limit]
+    else:
+        tasks = [task_store.get(t.get("task_id"), t) for t in tasks]
     return [
         TaskResponse(
             task_id=t["task_id"],
@@ -2961,6 +3008,7 @@ async def run_multi_team_task(task_id: str, goal: str, gemini_key: str):
     started = datetime.now()
     try:
         task_store[task_id]["status"] = ExecutionStatus.RUNNING
+        _persist_task(task_id)
         set_usage_label(f"task:{task_id}")
 
         counter = {"seq": 0}
@@ -2971,6 +3019,7 @@ async def run_multi_team_task(task_id: str, goal: str, gemini_key: str):
                 return
             counter["seq"] += 1
             entry["events"].append(_orch5_event_to_task_event(counter["seq"], raw))
+            _persist_task(task_id, throttle=True)
 
         client = genai.Client(api_key=gemini_key)
         result = await run_multi_team(goal, client=client, on_event=on_event)
@@ -3025,6 +3074,7 @@ async def run_multi_team_task(task_id: str, goal: str, gemini_key: str):
         })
     finally:
         mega_logger.removeHandler(log_handler)
+        _persist_task(task_id)
 
 
 @app.post("/orchestrators/multi-team", status_code=202)
@@ -3052,7 +3102,9 @@ def multi_team_endpoint(
         "agents": [],
         "events": [],
         "outputs": [],
+        "kind": "orch5",
     }
+    _persist_task(task_id)
     background_tasks.add_task(run_multi_team_task, task_id, request.goal, gemini_key)
     return {"task_id": task_id, "status": ExecutionStatus.PENDING, "mode_used": "orch5"}
 

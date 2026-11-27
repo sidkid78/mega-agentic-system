@@ -15,4 +15,11 @@ services:
     plan: free            # free tier spins down when idle (~50s cold start); bump to "starter" to keep warm
     healthCheckPath: /health
     autoDeploy: true
-    # No envVars: BYOK means the backend needs no GEMINI_API_KEY.
+    # BYOK means the backend needs no GEMINI_API_KEY. The Supabase pair persists
+    # task results (public.mega_tasks) across restarts; without them tasks live
+    # in memory only. sync: false = set the values in the Render dashboard.
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
