@@ -14,6 +14,7 @@ DEFAULT_MODEL = "gemini-4-hydrogen"
 COMPLEX_MODEL = "gemini-4-carbon"     # most intelligent, long-horizon agentic work ($2/$10)
 FRONTIER_MODEL = "gemini-4-neon"      # frontier-level, fast end-to-end ($3/$15)
 LITE_MODEL = "gemini-3.5-flash-lite"
+DECISION_MODEL = "gemini-decision-1"  # Decisions API: calibrated yes/no, choice, rubric scores
 EMBEDDING_MODEL = "gemini-embedding-001"
 
 # ============================================================================
@@ -178,6 +179,54 @@ def gemini_interact(
         except Exception:
             pass
     return interaction
+
+
+DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+
+
+def gemini_decide(
+    client: genai.Client,
+    input: Any,
+    questions: Dict[str, Any],
+    *,
+    model: str = DECISION_MODEL,
+    label: Optional[str] = None,
+    timeout: float = 60.0,
+) -> Dict[str, Any]:
+    """Run a Decisions API request and return its `answers` dict.
+
+    The Decisions API (gemini-decision-1) returns calibrated yes/no ("noul"),
+    choice and score answers with zero output tokens. google-genai only gained
+    `client.decisions` in 3.x, so this calls the REST endpoint directly with the
+    client's own key. Raises on HTTP or API errors so callers can fall back.
+    """
+    import httpx
+
+    api_key = getattr(getattr(client, "_api_client", None), "api_key", None)
+    if not api_key:
+        raise RuntimeError("Decisions API needs a Gemini API key on the client")
+    resp = httpx.post(
+        DECISIONS_URL,
+        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+        json={"model": model, "input": input, "questions": questions},
+        timeout=timeout,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Decisions API {resp.status_code}: {resp.text[:300]}")
+    body = resp.json()
+
+    # Zero output tokens; record the input side so cost tracking stays complete.
+    usage = body.get("usage") or {}
+    try:
+        from types import SimpleNamespace
+        usage_tracker.record(model, SimpleNamespace(usage=SimpleNamespace(
+            total_input_tokens=usage.get("total_input_tokens", 0),
+            total_output_tokens=0,
+            total_tokens=usage.get("total_tokens", usage.get("total_input_tokens", 0)),
+        )), label=label)
+    except Exception:
+        pass
+    return body.get("answers") or {}
 
 
 def extract_interaction_text(interaction: Any) -> str:

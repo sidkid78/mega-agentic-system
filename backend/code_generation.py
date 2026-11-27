@@ -126,7 +126,8 @@ Output the code only, without additional explanations unless needed for setup.""
     thinking_level = (
         ("medium" if max_complexity == "complex" else "low")
         if use_thinking
-        else "minimal"
+        # Gemini 4 models reject "minimal"; "low" is their lightest level.
+        else "low"
     )
     try:
         return _interact_code(

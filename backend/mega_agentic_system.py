@@ -33,8 +33,10 @@ from google import genai
 from google.genai import types
 
 try:
-    from main import DEFAULT_MODEL, COMPLEX_MODEL, LITE_MODEL, extract_interaction_text
+    from main import DEFAULT_MODEL, COMPLEX_MODEL, LITE_MODEL, extract_interaction_text, gemini_decide
 except ImportError:  # standalone use without the API server package
+    gemini_decide = None
+
     DEFAULT_MODEL = "gemini-4-hydrogen"
     COMPLEX_MODEL = "gemini-4-carbon"
     LITE_MODEL = "gemini-3.5-flash-lite"
@@ -658,15 +660,17 @@ class MegaAgenticSystem:
 
         thinking=True uses 'low' thinking_level for reasoning-heavy steps
         (decomposition, critique, synthesis, scoring). Everything else uses
-        'minimal' for speed.
+        'minimal' for speed, except on Gemini 4 models, which reject 'minimal'
+        and get 'low' (their lightest level) instead.
         """
         try:
             target_model = model or DEFAULT_MODEL
+            lightest = "low" if target_model.startswith("gemini-4") else "minimal"
             kwargs: Dict[str, Any] = {
                 "model": target_model,
                 "input": prompt,
                 "generation_config": {
-                    "thinking_level": "low" if thinking else "minimal",
+                    "thinking_level": "low" if thinking else lightest,
                 },
             }
             if system:
@@ -696,8 +700,54 @@ class MegaAgenticSystem:
         except Exception:
             pass  # never let usage accounting break a generation
 
+    # Rubric for gemini-decision-1, lowest to highest. The expected level
+    # (probability-weighted, so it can fall between levels) maps onto 0-10.
+    _QUALITY_RUBRIC = [
+        "Does not address the task, or is wrong or empty.",
+        "Touches the task but has major errors or omissions; little usable.",
+        "Partially useful: addresses the task with notable gaps or mistakes.",
+        "Mostly complete and correct, with minor gaps or rough edges.",
+        "Complete and correct, with only small polish issues.",
+        "Flawless: complete, correct, and well executed for the task.",
+    ]
+    # Decision 1 takes up to 262,144 input tokens; trim outliers well below that.
+    _DECISION_MAX_CHARS = 600_000
+
     def _score_output(self, task_description: str, output: str) -> float:
-        """Ask the model to score the output quality on a 0-10 scale."""
+        """Score output quality on a 0-10 scale.
+
+        Uses gemini-decision-1's calibrated rubric score (zero output tokens),
+        and falls back to asking the text model for a JSON score if the
+        Decisions API is unavailable or errors.
+        """
+        if gemini_decide is not None and self.client is not None:
+            try:
+                answers = gemini_decide(
+                    self.client,
+                    input=[
+                        {"type": "text", "text": f"Task:\n{task_description}\n\n"},
+                        {"type": "text", "text": f"Output:\n{output[: self._DECISION_MAX_CHARS]}"},
+                    ],
+                    questions={
+                        "quality": {
+                            "type": "score",
+                            "instructions": (
+                                "How well does `Output` fulfill `Task`? Grade strictly "
+                                "on correctness, completeness and relevance to the task."
+                            ),
+                            "criteria": self._QUALITY_RUBRIC,
+                        },
+                    },
+                )
+                level = float(answers["quality"]["score"])
+                top = len(self._QUALITY_RUBRIC) - 1
+                return round(min(max(level / top * 10.0, 0.0), 10.0), 2)
+            except Exception as exc:
+                logger.warning(f"Decision scoring failed, falling back to LLM grader: {exc}")
+        return self._score_output_llm(task_description, output)
+
+    def _score_output_llm(self, task_description: str, output: str) -> float:
+        """Ask the text model to score the output quality on a 0-10 scale."""
         try:
             prompt = (
                 f"Task: {task_description}\n\n"
